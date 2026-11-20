@@ -1,7 +1,7 @@
 # MediScanAI — Phase 7 Readiness & Technical Specification
 ## Image Capture & Multi-Modal Analysis Pipeline
 
-**Status:** Specification Reconciled & Verified Against Backend Contract  
+**Status:** Specification Reconciled & Verified Against Backend Contract (Final Correction Pass)  
 **Target Platform:** iOS 17.0+ (SwiftUI, Swift 5 / Concurrency)  
 **Host Backend:** FastAPI + PaddleOCR + FAISS + Llama 3 / Medical KG  
 **Date:** November 20, 2026  
@@ -30,20 +30,21 @@ The implementation of Phase 7 directly builds upon the foundations established a
 │ UI Layer: Monochromatic OLED Design System (Phase 2)                   │
 │   - Color: Onyx (#000), Surface (#121212), Zinc Text (#FFF/#A1A1AA)   │
 │   - Typography: San Francisco Display / Text                          │
-│   - Components: OLEDButton, OLEDCard, StatusBadge, ToastOverlay       │
+│   - Components: AppButton, AppCard, AppCapsule, NoticeBanner          │
 ├────────────────────────────────────────────────────────────────────────┤
 │ Navigation & Coordinator (Phase 6 - NAV-01 to NAV-04)                 │
-│   - AppCoordinator & NavigationState                                  │
-│   - MainDashboardView (Quick Scan Card -> triggers Phase 7 flow)       │
+│   - AppCoordinator & AppTab                                           │
+│   - HomeView & RecentAnalysisCard (triggers Phase 7 scan sheet)       │
 ├────────────────────────────────────────────────────────────────────────┤
 │ Session & Connectivity (Phases 4 & 5)                                  │
-│   - AuthManager & KeychainHelper (JWT Bearer Token Provider)          │
+│   - AuthManager & KeychainStorage (JWT Bearer Token Provider)         │
 │   - ServerConnectionManager (Wi-Fi connectivity, health probe, latency)│
 ├────────────────────────────────────────────────────────────────────────┤
 │ Typed Networking & Multipart Layer (Phase 3)                          │
 │   - NetworkClient & URLSessionTransport                               │
-│   - MultipartFormDataEncoder (RFC 7578 compliant)                      │
-│   - APIEndpoint abstraction (`APIEndpoint.analyze(formData:)`)         │
+│   - MultipartFormDataEncoder & AnalysisUploadPayload (RFC 7578)       │
+│   - APIEndpoint.analyze (timeout: 120.0s)                             │
+│   - AnalysisResultResponse & AnalysisSummaryCard                      │
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -51,7 +52,7 @@ The implementation of Phase 7 directly builds upon the foundations established a
 
 ## 3. Reconciled Backend API Contract (`POST /api/analyze`)
 
-The existing FastAPI backend defines the complete image analysis contract in `backend/main.py`, `backend/core/upload_validator.py`, `backend/core/concurrency.py`, `backend/core/rate_limiter.py`, and `app/core.py`.
+The existing FastAPI backend defines the complete image analysis contract in `backend/main.py`, `backend/core/upload_validator.py`, `backend/core/concurrency.py`, `backend/core/rate_limiter.py`, `app/core.py`, and `app/formatter.py`.
 
 ### 3.1 HTTP Request Specification
 
@@ -59,8 +60,9 @@ The existing FastAPI backend defines the complete image analysis contract in `ba
 - **HTTP Method:** `POST`
 - **Authentication:** `Authorization: Bearer <access_token>` (Mandatory, verified via `get_current_active_user`)
 - **Content-Type:** `multipart/form-data; boundary=...`
-- **Rate Limit:** 10 requests per minute per IP on this endpoint (`429 Too Many Requests`)
-- **Host Concurrency:** Strict semaphore of 2 concurrent worker slots (`ConcurrencyLimiter`) to protect M4 neural engine and memory bandwidth.
+- **Rate Limit:** 10 requests per minute per authenticated user on this endpoint (`429 Too Many Requests`)
+- **Host Concurrency:** Strict semaphore of 2 concurrent worker slots (`AnalysisSlotManager`) to protect M4 neural engine and unified memory bandwidth.
+- **Client Timeout:** **120.0 seconds** (`APIEndpoint.analyze.timeoutInterval = 120.0`).
 
 ### 3.2 Multipart Form Fields
 
@@ -70,52 +72,112 @@ The existing FastAPI backend defines the complete image analysis contract in `ba
 
 | Field Name | Type | Required | Description | Constraints & Validation |
 | :--- | :--- | :--- | :--- | :--- |
-| `text` | String (Form field) | Optional* | Query, patient symptoms, context, or medicine name | UTF-8 text string. |
-| `image` | Binary File | Optional* | Image of medicine packaging, blister pack, or prescription | Max 10 MB (10,485,760 bytes). Supported MIME types: `image/jpeg`, `image/png`, `image/webp`. Validated with magic byte inspection (PIL). Max dimensions: 10,000 × 10,000 px. |
-| `audio` | Binary File (List) | Optional* | Audio recording(s) for transcription | Max 25 MB per file, max 5 files. Supported: `.wav`, `.mp3`, `.m4a`, `.aac`, `.ogg`, `.flac`. |
+| `text` | String (Form field) | Optional* | Query, patient symptoms, context, or medicine name | UTF-8 text string. Max 4,000 characters (`backend/core/upload_validator.py:33`). |
+| `image` | Binary File | Optional* | Image of medicine packaging, blister pack, or prescription | Max 10 MB ($10 \times 1024 \times 1024 = 10,485,760$ bytes). Extensions: strictly `.jpg`, `.jpeg`, `.png`, `.webp`. Verified binary magic bytes (`FF D8 FF`, `89 50 4E 47`, `RIFF...WEBP`). Min size 8 bytes. Max dimensions $10,000 \times 10,000$ px. |
+| `audio` | Binary File (List) | Optional* | Voice audio recording(s) for transcription | Max 25 MB ($25 \times 1024 \times 1024 = 26,214,400$ bytes) per file. Max 5 clips. Extensions: strictly `.wav`, `.mp3`, `.webm`, `.ogg`, `.m4a`. Verified binary magic bytes. Min size 4 bytes. |
 
-*\*At least one of `text`, `image`, or `audio` must be provided. If all three are omitted, the backend returns `400 Bad Request` with `"At least one input (text, image, audio) is required"`.*
+*\*At least one of `text`, `image`, or `audio` must be provided. If all three are omitted, the backend returns `400 Bad Request` with `"At least symptom text, recorded audio, or a medicine image must be provided."`*
 
 ### 3.3 HTTP Status Codes & Error Handling
 
 | Status Code | Reason | Cause / Detail | Client Handling Strategy |
 | :--- | :--- | :--- | :--- |
 | `200 OK` | Analysis completed | Pipeline finished successfully | Decode `AnalysisResultResponse` and transition to Result View. |
-| `400 Bad Request` | Validation failure | Missing all inputs, file >10 MB, invalid MIME type, spoofed image, or decompression bomb | Display error toast/alert with the specific backend message (e.g., *"Image file size exceeds maximum limit of 10MB"*). Note: file size rejection returns **400**, not 413. |
-| `401 Unauthorized` | Auth token invalid or expired | Token missing, invalid signature, or expired (60 min default lifetime) | **No refresh token endpoint exists.** Client must clear stored tokens from Keychain via `AuthManager.logout()` and redirect user to Login screen. |
-| `422 Validation Error` | FastAPI schema rejection | Missing required multipart structure or corrupted multipart boundary | Log diagnostic error; retry request creation. |
-| `429 Too Many Requests` | Rate limit exceeded | Exceeded 10 requests/min per IP | Display countdown toast from `Retry-After` header (or parse detail string: `"Rate limit exceeded. Try again in X seconds."`). |
-| `500 Internal Error` | Pipeline processing crash | Unhandled exception in OCR or LLM inference | Display non-fatal error card with retry option and request ID. |
-| `503 Service Unavailable` | Concurrency saturated | Concurrency limiter acquisition timeout (default timeout 0.0s) | Backend returns `{"detail": "Server is busy processing other requests. Please try again shortly."}` with `Retry-After: 5`. Client should display "Server busy" indicator and retry after 5 seconds. |
+| `400 Bad Request` | Validation failure | Missing all inputs, file >10 MB, invalid extension, spoofed signature, or corrupted file | Display error alert with the specific backend message (e.g., *"Image file size exceeds maximum limit of 10MB"*). Note: file size rejection returns **400**, not 413. |
+| `401 Unauthorized` | Auth token invalid or expired | Token missing, invalid signature, or expired (60 min default lifetime) | **No refresh token endpoint exists.** Client must clear stored tokens from Keychain via `KeychainStorage.delete(key:)` and redirect user to Login screen. |
+| `422 Validation Error` | FastAPI schema rejection | Missing required multipart structure or corrupted multipart boundary | Log diagnostic error; verify `MultipartFormDataEncoder` boundary. |
+| `429 Too Many Requests` | Rate limit exceeded | Exceeded 10 requests/min per user | Display countdown toast from `Retry-After` header: `"Rate limit exceeded. Please wait X seconds..."`. |
+| `500 Internal Error` | Pipeline processing crash | Unhandled exception in OCR or LLM inference | Display non-fatal error card with retry option. |
+| `503 Service Unavailable` | Concurrency saturated | Concurrency slots saturated (`MAX_CONCURRENT_ANALYSES = 2`) | Backend returns `{"detail": "MediScanAI is currently processing maximum concurrent clinical analyses..."}` with `Retry-After: 5`. Client displays "Server busy" indicator and retries after 5 seconds. |
+| `503 Service Unavailable` | Backend unready | OCR or ML weights not prewarmed | Displays startup initialization message without `Retry-After`. |
 
-### 3.4 Response Data Schema (`AnalysisResultResponse`)
+---
 
-The backend returns a unified `AnalysisResultResponse` object containing the clinical card, metadata, and pipeline stage timings:
+## 4. Response Data Schema & Field-by-Field Mapping
+
+**Source Files:** `backend/main.py:407-442`, `app/core.py:865-920`, `app/formatter.py:4-25`, `ios/.../AnalysisModels.swift`
+
+### 4.1 Response Architecture & Pop Behavior
+In `backend/main.py`, internal pipeline timings (`pipeline_timings`) are **popped** from the result dictionary and merged into `stage_timings`. The API response JSON returns a single top-level `timings` object (`Dict[str, int]`). There is no separate `pipeline_timings` in the HTTP response.
+
+### 4.2 Exact Swift DTO Models
+
+The existing models in `ios/MediScanAI/MediScanAI/Core/Networking/Models/Analysis/AnalysisModels.swift` match the backend response contract:
 
 ```swift
-// MARK: - Reconciled Analysis Response Models
+import Foundation
 
-public struct AnalysisResultResponse: Decodable, Sendable {
-    public let analysisId: Int?
-    public let card: AnalysisSummaryCard
-    public let meta: AnalysisMetadata
-    public let timings: [String: Int]?
-    
-    enum CodingKeys: String, CodingKey {
-        case analysisId = "analysis_id"
-        case card
-        case meta
-        case timings
+// MARK: - Retrieved Entity Item
+
+public struct RetrievedItem: Codable, Equatable {
+    public let key: String
+    public let score: Double
+    public let preview: [String: String]?
+
+    public init(key: String, score: Double, preview: [String: String]? = nil) {
+        self.key = key
+        self.score = score
+        self.preview = preview
     }
 }
 
-public struct AnalysisSummaryCard: Decodable, Sendable {
+// MARK: - Retrieved Entities Container
+
+public struct RetrievedEntities: Codable, Equatable {
+    public let diseases: [RetrievedItem]?
+    public let drugs: [RetrievedItem]?
+    public let drugDict: [RetrievedItem]?
+    public let drugsFromOcr: [RetrievedItem]?
+    public let graphDiseases: [RetrievedItem]?
+    public let graphDrugs: [RetrievedItem]?
+
+    public init(
+        diseases: [RetrievedItem]? = nil,
+        drugs: [RetrievedItem]? = nil,
+        drugDict: [RetrievedItem]? = nil,
+        drugsFromOcr: [RetrievedItem]? = nil,
+        graphDiseases: [RetrievedItem]? = nil,
+        graphDrugs: [RetrievedItem]? = nil
+    ) {
+        self.diseases = diseases
+        self.drugs = drugs
+        self.drugDict = drugDict
+        self.drugsFromOcr = drugsFromOcr
+        self.graphDiseases = graphDiseases
+        self.graphDrugs = graphDrugs
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case diseases
+        case drugs
+        case drugDict = "drug_dict"
+        case drugsFromOcr = "drugs_from_ocr"
+        case graphDiseases = "graph_diseases"
+        case graphDrugs = "graph_drugs"
+    }
+}
+
+// MARK: - Analysis Summary Card
+
+public struct AnalysisSummaryCard: Codable, Equatable {
     public let userText: String?
     public let ocrText: String?
-    public let llmOutput: String          // Clinical narrative in Markdown format
-    public let retrieved: [RetrievedChunk]?
-    
-    enum CodingKeys: String, CodingKey {
+    public let llmOutput: String?
+    public let retrieved: RetrievedEntities?
+
+    public init(
+        userText: String? = nil,
+        ocrText: String? = nil,
+        llmOutput: String? = nil,
+        retrieved: RetrievedEntities? = nil
+    ) {
+        self.userText = userText
+        self.ocrText = ocrText
+        self.llmOutput = llmOutput
+        self.retrieved = retrieved
+    }
+
+    private enum CodingKeys: String, CodingKey {
         case userText = "user_text"
         case ocrText = "ocr_text"
         case llmOutput = "llm_output"
@@ -123,90 +185,101 @@ public struct AnalysisSummaryCard: Decodable, Sendable {
     }
 }
 
-public struct RetrievedChunk: Decodable, Sendable {
-    public let doc: String?
-    public let score: Double?
-    public let source: String?
+// MARK: - Analysis Metadata
+
+public struct AnalysisMetadata: Codable, Equatable {
+    public let mismatch: String?
+    public let mismatchDetails: String?
+    public let ocrStatus: String?
+    public let fastPath: Bool?
+    public let ocrErrorType: String?
+
+    public init(
+        mismatch: String? = nil,
+        mismatchDetails: String? = nil,
+        ocrStatus: String? = nil,
+        fastPath: Bool? = nil,
+        ocrErrorType: String? = nil
+    ) {
+        self.mismatch = mismatch
+        self.mismatchDetails = mismatchDetails
+        self.ocrStatus = ocrStatus
+        self.fastPath = fastPath
+        self.ocrErrorType = ocrErrorType
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case mismatch
+        case mismatchDetails = "mismatch_details"
+        case ocrStatus = "ocr_status"
+        case fastPath = "fast_path"
+        case ocrErrorType = "ocr_error_type"
+    }
 }
 
-public struct AnalysisMetadata: Decodable, Sendable {
-    public let model: String?
-    public let ragUsed: Bool?
-    public let chunksRetrieved: Int?
-    public let ocrStatus: String?        // "success", "no_text_found", "ocr_error", "ocr_disabled"
-    public let ocrConfidence: Double?
-    public let mismatch: String?         // Always null in current backend pipeline
-    public let emergencyFastPath: Bool?
-    
-    enum CodingKeys: String, CodingKey {
-        case model
-        case ragUsed = "rag_used"
-        case chunksRetrieved = "chunks_retrieved"
-        case ocrStatus = "ocr_status"
-        case ocrConfidence = "ocr_confidence"
-        case mismatch
-        case emergencyFastPath = "emergency_fast_path"
+// MARK: - Live Analysis Result Response (POST /api/analyze)
+
+public struct AnalysisResultResponse: Codable, Equatable {
+    public let card: AnalysisSummaryCard
+    public let meta: AnalysisMetadata?
+    public let analysisId: Int?
+    public let timings: [String: Int]?
+
+    public init(
+        card: AnalysisSummaryCard,
+        meta: AnalysisMetadata? = nil,
+        analysisId: Int? = nil,
+        timings: [String: Int]? = nil
+    ) {
+        self.card = card
+        self.meta = meta
+        self.analysisId = analysisId
+        self.timings = timings
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case card
+        case meta
+        case analysisId = "analysis_id"
+        case timings
     }
 }
 ```
 
-### 3.5 Clinical Presentation Strategy (Markdown-Driven UI)
+### 4.3 Field-by-Field Backend-to-Swift Mapping Table
+
+| Backend JSON Path | JSON Type | Nullable? | Swift Struct | Swift Property | CodingKey | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `analysis_id` | Integer | No (in 200 OK) | `AnalysisResultResponse` | `analysisId: Int?` | `analysis_id` | Autoincrement ID in PostgreSQL `analyses` table |
+| `card` | Object | No | `AnalysisResultResponse` | `card: AnalysisSummaryCard` | `card` | Clinical summary card container |
+| `card.user_text` | String | Yes | `AnalysisSummaryCard` | `userText: String?` | `user_text` | User's query/symptom text |
+| `card.ocr_text` | String | Yes | `AnalysisSummaryCard` | `ocrText: String?` | `ocr_text` | Joined OCR text (empty string if no image) |
+| `card.llm_output` | String | Yes | `AnalysisSummaryCard` | `llmOutput: String?` | `llm_output` | Complete Markdown clinical assessment |
+| `card.retrieved` | Object | Yes | `AnalysisSummaryCard` | `retrieved: RetrievedEntities?` | `retrieved` | Multi-channel retrieval candidates container |
+| `card.retrieved.diseases` | Array | Yes | `RetrievedEntities` | `diseases: [RetrievedItem]?` | `diseases` | Ranked disease candidates from symptom query |
+| `card.retrieved.drugs` | Array | Yes | `RetrievedEntities` | `drugs: [RetrievedItem]?` | `drugs` | Ranked drug candidates from symptom query |
+| `card.retrieved.drug_dict` | Array | Yes | `RetrievedEntities` | `drugDict: [RetrievedItem]?` | `drug_dict` | Drug candidates from OCR against NDC dictionary |
+| `card.retrieved.drugs_from_ocr`| Array | Yes | `RetrievedEntities` | `drugsFromOcr: [RetrievedItem]?` | `drugs_from_ocr`| Drug candidates from OCR against FDA label index |
+| `card.retrieved.graph_diseases`| Array | Yes | `RetrievedEntities` | `graphDiseases: [RetrievedItem]?` | `graph_diseases`| Neo4j disease neighborhood candidates (if enabled) |
+| `card.retrieved.graph_drugs` | Array | Yes | `RetrievedEntities` | `graphDrugs: [RetrievedItem]?` | `graph_drugs` | Neo4j drug interaction candidates (if enabled) |
+| `card.retrieved.*[i].key` | String | No | `RetrievedItem` | `key: String` | `key` | Chunk or entity identifier |
+| `card.retrieved.*[i].score` | Float | No | `RetrievedItem` | `score: Double` | `score` | Cross-encoder similarity score |
+| `card.retrieved.*[i].preview` | Object | Yes | `RetrievedItem` | `preview: [String: String]?`| `preview` | Candidate metadata preview dictionary |
+| `meta` | Object | Yes | `AnalysisResultResponse` | `meta: AnalysisMetadata?` | `meta` | Pipeline metadata container |
+| `meta.ocr_status` | String | No | `AnalysisMetadata` | `ocrStatus: String?` | `ocr_status` | Strict enum: `"SUCCESS"`, `"EMPTY"`, `"FAILED"`, `"SKIPPED"` |
+| `meta.ocr_error_type` | String | Yes | `AnalysisMetadata` | `ocrErrorType: String?` | `ocr_error_type` | Exception class name (e.g. `"RuntimeError"`) |
+| `meta.mismatch` | String | Yes (always null) | `AnalysisMetadata` | `mismatch: String?` | `mismatch` | Reserved for clinical mismatch verification |
+| `meta.mismatch_details` | String | Yes | `AnalysisMetadata` | `mismatchDetails: String?` | `mismatch_details` | Context note regarding verification status |
+| `meta.fast_path` | Boolean | Yes | `AnalysisMetadata` | `fastPath: Bool?` | `fast_path` | `true` if emergency fast-path engaged |
+| `timings` | Object | Yes | `AnalysisResultResponse` | `timings: [String: Int]?` | `timings` | Milliseconds duration map for all pipeline stages |
+
+### 4.4 Clinical Presentation Strategy (Markdown-Driven UI)
 
 > [!IMPORTANT]
 > **No Discrete Clinical JSON Fields:**  
 > The backend does **not** return separate fields for `activeIngredients`, `dosageInstructions`, `contraindications`, etc. Instead, the backend LLM generates a structured, formatted clinical summary within `card.llmOutput` in **Markdown** format (containing headings, bullet points, and warning callouts).
 >
 > The native iOS client must render `card.llmOutput` using SwiftUI's native Markdown rendering support (`Text(LocalizedStringKey(markdown))`) or a dedicated Markdown parser component within an OLED-styled container card, rather than attempting to bind to nonexistent discrete JSON keys.
-
----
-
-## 4. Native iOS Implementation Architecture
-
-### 4.1 System Permissions (`Info.plist`)
-
-The following privacy permission keys must be declared with clear user-facing rationale:
-
-```xml
-<key>NSCameraUsageDescription</key>
-<string>MediScanAI requires access to your camera to scan medicine packaging, blister packs, and prescriptions.</string>
-<key>NSPhotoLibraryUsageDescription</key>
-<string>MediScanAI requires access to your photo library to select medicine images for analysis.</string>
-```
-
-### 4.2 Capture Pipeline (`AVFoundation` & `PhotosUI`)
-
-1. **`CameraService` (`AVFoundation`):**
-   - Configures `AVCaptureSession` with `.photo` preset.
-   - Manages back wide-angle camera (`AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)`).
-   - Video orientation locked to portrait; continuous autofocus (`.continuousAutoFocus`) and auto-exposure.
-   - Emits live frames to SwiftUI preview layer via `AVCaptureVideoPreviewLayer`.
-   - Captures high-resolution still image via `AVCapturePhotoOutput`.
-2. **`PhotoPicker` (`PhotosUI`):**
-   - Wraps modern `PHPickerViewController` for out-of-process secure image selection.
-   - Filters to images only (`PHPickerFilter.images`), single selection mode.
-3. **Client-Side Image Optimization:**
-   - Pre-flight resize: Max dimension 2048px (maintains text sharpness for PaddleOCR while reducing payload).
-   - Recompression: Compress to JPEG format with `compressionQuality = 0.85` (typical output: 800 KB – 1.5 MB, well below the 10 MB ceiling).
-
-### 4.3 Analysis State Machine (`AnalysisViewModel`)
-
-```mermaid
-stateDiagram-v2
-    [*] --> Idle
-    Idle --> SelectingSource: Tap "Scan Medicine"
-    SelectingSource --> Viewfinder: Choose Camera
-    SelectingSource --> PhotoPicker: Choose Library
-    Viewfinder --> Previewing: Photo Captured
-    PhotoPicker --> Previewing: Image Selected
-    Previewing --> Viewfinder: Tap Retake
-    Previewing --> Uploading: Tap "Analyze Medicine"
-    Uploading --> Processing: Upload Complete (100%)
-    Processing --> Completed: 200 OK Received
-    Processing --> Failed: Error / Timeout / 4xx / 5xx
-    Uploading --> Failed: Network Drop
-    Failed --> Previewing: Tap Retry
-    Completed --> Idle: Tap "Done" / Save
-```
 
 ---
 
@@ -218,28 +291,29 @@ Following the OLED Monochromatic Design System (Phase 2):
    - Background: Pure Black (`#000000`).
    - Guide Frame: Rounded rectangular bounding box with Zinc `#71717A` corner brackets indicating optimal packaging alignment.
    - Hint: Centered subheadline: *"Align medicine packaging or label within frame"*.
-   - Shutter Button: Outer ring `#FFFFFF` (72pt), inner circle `#FFFFFF` with haptic feedback (`UIImpactFeedbackGenerator(.medium)`).
+   - Shutter Button: Outer ring `#FFFFFF` (72pt), inner circle `#FFFFFF` with haptic feedback (`HapticFeedback.medium()`).
    - Secondary Controls: Flash toggle (top-right), Photo library button (bottom-left), Dismiss button (top-left).
 2. **Preview Screen (`ImagePreviewView`):**
    - Shows captured image centered with rounded corners.
    - Optional text field: *"Add symptoms or questions (optional)"* (maps to the `text` multipart field).
-   - Dual actions: Secondary button *"Retake"* (OLED outlined), Primary button *"Analyze Medicine"* (OLED solid white).
+   - Dual actions: Secondary button *"Retake"* (`AppButton(style: .secondary)`), Primary button *"Analyze Medicine"* (`AppButton(style: .primary)`).
 3. **Uploading & Processing Screen (`AnalysisProgressView`):**
    - Deterministic upload bar: *"Uploading image... 45%"*.
    - Processing phase: Monochromatic pulsating HUD: *"Extracting text & analyzing clinical data..."*.
-   - Latency expectation: Indeterminate progress indicator with stage awareness (e.g. *"Running OCR & neural analysis..."*).
-     > [!NOTE]
-     > The claim of *"Average analysis time: 2–4 seconds"* is removed. When running local Llama 3 on M4 CPU/Neural Engine, processing time is typically 10–25 seconds. Cloud API inference runs in 2–4 seconds. Emergency queries complete in <500ms via fast-path. The UI must accommodate this range gracefully without premature timeouts (URLSession timeout recommended: 60s).
+   - Stage awareness: Displays current step (`"Running OCR extraction..."`, `"Searching medical indices..."`, `"Synthesizing clinical guidance..."`).
+   - Latency & Timeout: Client network timeout is **120.0 seconds** (`APIEndpoint.analyze.timeoutInterval = 120.0`). Nominal execution takes 12–30s on M4 CPU (or 2–4s online).
 4. **Analysis Result Screen (`AnalysisResultView`):**
    - Top Header: Analysis Summary title, formatted timestamp.
    - Status Badge: Monochromatic badge indicating OCR status rather than verified pharmacology:
-     - `[● Label Text Extracted]` when `meta.ocrStatus == "success"`.
-     - `[▲ Text Detection Low / Absent]` when `meta.ocrStatus == "no_text_found"`.
-     - `[● Direct Query]` when analyzed from text only.
+     - `[● Label Text Extracted]` when `meta.ocrStatus == "SUCCESS"`.
+     - `[▲ Text Detection Low / Absent]` when `meta.ocrStatus == "EMPTY"`.
+     - `[⚠️ OCR Processing Failed]` when `meta.ocrStatus == "FAILED"`.
+     - `[● Direct Query]` when `meta.ocrStatus == "SKIPPED"`.
+     - `[⚡ Emergency Fast-Path]` when `meta.fastPath == true`.
      *(Note: `meta.mismatch` is null; the backend pipeline does not perform automated clinical mismatch verification.)*
-   - Main Content: Expandable OLED Card rendering `card.llmOutput` as formatted Markdown (sections, therapeutic uses, dosage, and warnings).
+   - Main Content: Expandable OLED Card (`AppCard`) rendering `card.llmOutput` as formatted Markdown (sections, therapeutic uses, dosage, and warnings).
    - Extracted OCR Text Drawer: Optional collapsible card displaying raw `card.ocrText` for clinical transparency.
-   - Knowledge Base Context: Collapsible card listing `card.retrieved` sources if RAG was utilized (`meta.ragUsed == true`).
+   - Reference Sources Drawer: Collapsible card listing retrieved candidates from `card.retrieved`.
    - Mandatory Medical Disclaimer footer permanently rendered at bottom.
 5. **Error & Recovery States:**
    - Network timeout: Shows Wi-Fi recovery card with direct link to Settings.
@@ -269,12 +343,14 @@ Phase 7 implementation will follow strict Conventional Commits in logical order:
 ## 7. Sign-Off & Readiness Confirmation
 
 - [x] Host and CI/CD operations baseline fully validated (Phase 6.5).
-- [x] Backend endpoint contract and schemas audited against actual FastAPI implementation (`backend/main.py`, `backend/core/upload_validator.py`, `backend/core/concurrency.py`).
+- [x] Backend endpoint contract and schemas audited against actual FastAPI implementation (`backend/main.py`, `backend/core/upload_validator.py`, `backend/core/concurrency.py`, `app/core.py`, `app/formatter.py`).
 - [x] Multipart form fields reconciled: `text`, `image`, `audio` (removed `symptoms`, `mode`, `language`).
-- [x] Response DTO aligned with `AnalysisResultResponse` / `AnalysisSummaryCard` / `AnalysisMetadata`.
-- [x] Error codes corrected: 400 for file size, 503 for concurrency saturation, 401 session expiry without refresh token.
-- [x] Pharmacological verification semantics reconciled: neutral label extraction badge, mismatch null documented.
-- [x] Realistic latency profile documented (10–25s local Ollama / 2–4s cloud / <500ms emergency).
-- [x] Markdown-driven rendering strategy for `llm_output` established.
+- [x] Response DTO aligned with `AnalysisResultResponse` / `AnalysisSummaryCard` / `RetrievedEntities` / `RetrievedItem` / `AnalysisMetadata`.
+- [x] Field-by-field mapping table complete with types, nullability, and CodingKeys.
+- [x] `meta.ocr_status` values verified as strictly uppercase: `"SUCCESS"`, `"EMPTY"`, `"FAILED"`, `"SKIPPED"`.
+- [x] Audio validation constraints verified: `.wav`, `.mp3`, `.webm`, `.ogg`, `.m4a`, 25MB max, 4 bytes min, 5 clips max.
+- [x] Client timeout justified: 120.0s for `/api/analyze`, 15.0s for standard CRUD endpoints.
+- [x] History DTO compatibility verified for `GET /api/analyses`, `GET /api/analyses/{id}`, and `DELETE /api/analyses/{id}`.
+- [x] Error codes corrected: 400 for file size, 503 for concurrency saturation with `Retry-After: 5`, 401 session expiry without refresh token.
 - [x] Zero Phase 7 feature code written in this turn.
 - [x] Repository ready for Phase 7 kickoff upon user authorization.
