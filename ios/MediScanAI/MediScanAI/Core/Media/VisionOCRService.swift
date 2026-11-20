@@ -165,7 +165,7 @@ public final class AppleVisionOCRService: VisionOCRServiceProtocol {
 
 // MARK: - Mock Vision OCR Service for Unit Tests
 
-public final class MockVisionOCRService: VisionOCRServiceProtocol {
+public final class MockVisionOCRService: VisionOCRServiceProtocol, @unchecked Sendable {
     public var simulatedResult: OCRResult?
     public var simulatedError: VisionOCRError?
     public var invocationCount: Int = 0

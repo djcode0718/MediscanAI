@@ -21,12 +21,14 @@ public struct MainTabView: View {
                 .tag(AppTab.home)
                 .accessibilityIdentifier("Tab_Home")
 
-            ScanPlaceholderView()
-                .tabItem {
-                    Label(AppTab.scan.title, systemImage: AppTab.scan.icon)
-                }
-                .tag(AppTab.scan)
-                .accessibilityIdentifier("Tab_Scan")
+            ScanView(
+                networkClient: environment.networkClient,
+                authManager: environment.authManager
+            )
+            .tabItem {
+                Label(AppTab.scan.title, systemImage: AppTab.scan.icon)
+            }
+            .tag(AppTab.scan)
 
             HistoryPlaceholderView()
                 .tabItem {

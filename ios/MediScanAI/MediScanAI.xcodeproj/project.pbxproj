@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		28DE881F2E96475AA44F78E6 /* ScanUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67155B83EB7943BB97846029 /* ScanUITests.swift */; };
+		E5B192A53BF04745945E52F5 /* ScanView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE1F55E5C15A4AFDA97BDC51 /* ScanView.swift */; };
 		FFDF4380149E4FEBBA4D361B /* AnalysisResultViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5B4BBA53AAF4173A617709F /* AnalysisResultViewTests.swift */; };
 		714731A084B541F290704D41 /* AnalysisResultView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBDD1831562A412285BA00AF /* AnalysisResultView.swift */; };
 		515E0CCCB4B24F6FBA2B54E4 /* ScanViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28440CEA67304F92A35541EF /* ScanViewModelTests.swift */; };
@@ -107,6 +109,8 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		67155B83EB7943BB97846029 /* ScanUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanUITests.swift; sourceTree = "<group>"; };
+		DE1F55E5C15A4AFDA97BDC51 /* ScanView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanView.swift; sourceTree = "<group>"; };
 		C5B4BBA53AAF4173A617709F /* AnalysisResultViewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnalysisResultViewTests.swift; sourceTree = "<group>"; };
 		DBDD1831562A412285BA00AF /* AnalysisResultView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnalysisResultView.swift; sourceTree = "<group>"; };
 		28440CEA67304F92A35541EF /* ScanViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanViewModelTests.swift; sourceTree = "<group>"; };
@@ -320,6 +324,7 @@
 		7D7582DD28EB384FCC3FF145 /* Scan */ = {
 			isa = PBXGroup;
 			children = (
+				DE1F55E5C15A4AFDA97BDC51 /* ScanView.swift */,
 				DBDD1831562A412285BA00AF /* AnalysisResultView.swift */,
 				BD0F5689A7AB4B17BCB247F0 /* OCRReviewView.swift */,
 				795337A7CB1D4A4ABA338D85 /* ScanViewModel.swift */,
@@ -436,6 +441,7 @@
 		D1D5D99D0DE14E4C8A9F8C7E /* MediScanAIUITests */ = {
 			isa = PBXGroup;
 			children = (
+				67155B83EB7943BB97846029 /* ScanUITests.swift */,
 				C908AE51C4E17490585896B4 /* AuthenticationUITests.swift */,
 				36DDA916C7FA2235CA21B811 /* DesignSystemUITests.swift */,
 				90E0C50631DD7286AAF6E74D /* HomeNavigationUITests.swift */,
@@ -737,6 +743,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				E5B192A53BF04745945E52F5 /* ScanView.swift in Sources */,
 				714731A084B541F290704D41 /* AnalysisResultView.swift in Sources */,
 				839AEE675C6E491FBC7F86FC /* OCRReviewView.swift in Sources */,
 				6B08A9AB5DD447C0B6871BE0 /* ScanViewModel.swift in Sources */,
@@ -824,6 +831,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				28DE881F2E96475AA44F78E6 /* ScanUITests.swift in Sources */,
 				919E4C47F85286BD6236E23C /* AuthenticationUITests.swift in Sources */,
 				B40A75B5986AD6D0C978C79B /* DesignSystemUITests.swift in Sources */,
 				948FFC7858A2F0342468F16A /* HomeNavigationUITests.swift in Sources */,
