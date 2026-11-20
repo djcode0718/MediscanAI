@@ -1,7 +1,7 @@
 # MediScanAI — Phase 7 Readiness & Technical Specification
 ## Image Capture & Multi-Modal Analysis Pipeline
 
-**Status:** Specification Complete — Ready for Implementation  
+**Status:** Specification Reconciled & Verified Against Backend Contract  
 **Target Platform:** iOS 17.0+ (SwiftUI, Swift 5 / Concurrency)  
 **Host Backend:** FastAPI + PaddleOCR + FAISS + Llama 3 / Medical KG  
 **Date:** November 20, 2026  
@@ -43,86 +43,120 @@ The implementation of Phase 7 directly builds upon the foundations established a
 │ Typed Networking & Multipart Layer (Phase 3)                          │
 │   - NetworkClient & URLSessionTransport                               │
 │   - MultipartFormDataEncoder (RFC 7578 compliant)                      │
-│   - APIEndpoint abstraction                                            │
+│   - APIEndpoint abstraction (`APIEndpoint.analyze(formData:)`)         │
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## 3. Backend API Contract (`POST /api/analyze`)
+## 3. Reconciled Backend API Contract (`POST /api/analyze`)
 
-The existing FastAPI backend defines the complete image analysis contract in `app/routes.py` and `backend/main.py`.
+The existing FastAPI backend defines the complete image analysis contract in `backend/main.py`, `backend/core/upload_validator.py`, `backend/core/concurrency.py`, `backend/core/rate_limiter.py`, and `app/core.py`.
 
 ### 3.1 HTTP Request Specification
 
 - **Path:** `/api/analyze`
 - **HTTP Method:** `POST`
-- **Authentication:** `Authorization: Bearer <access_token>` (Mandatory)
+- **Authentication:** `Authorization: Bearer <access_token>` (Mandatory, verified via `get_current_active_user`)
 - **Content-Type:** `multipart/form-data; boundary=...`
-- **Rate Limit:** 10 requests per minute per IP/user (`429 Too Many Requests`)
+- **Rate Limit:** 10 requests per minute per IP on this endpoint (`429 Too Many Requests`)
 - **Host Concurrency:** Strict semaphore of 2 concurrent worker slots (`ConcurrencyLimiter`) to protect M4 neural engine and memory bandwidth.
 
-### 3.2 Form Fields
+### 3.2 Multipart Form Fields
 
-| Field Name | Type | Required | Description | Constraints |
+> [!WARNING]
+> **Specification Reconciliation Note:**  
+> The backend accepts three multi-modal inputs: `text`, `image`, and `audio`. The fields `symptoms`, `mode`, and `language` **do NOT exist** on the backend. Any patient symptoms or clinical questions must be passed in the `text` field.
+
+| Field Name | Type | Required | Description | Constraints & Validation |
 | :--- | :--- | :--- | :--- | :--- |
-| `image` | Binary File | **Yes** | Image of medicine packaging or prescription | Max 10 MB. Supported: `.jpg`, `.jpeg`, `.png`, `.webp` |
-| `symptoms` | String | No | Patient-reported symptoms or clinical context | Max 1000 characters |
-| `mode` | String | No | Analysis mode: `"detailed"` (default) or `"fast"` | Enum: `detailed`, `fast` |
-| `language` | String | No | Output language code | ISO 639-1 (default `"en"`) |
+| `text` | String (Form field) | Optional* | Query, patient symptoms, context, or medicine name | UTF-8 text string. |
+| `image` | Binary File | Optional* | Image of medicine packaging, blister pack, or prescription | Max 10 MB (10,485,760 bytes). Supported MIME types: `image/jpeg`, `image/png`, `image/webp`. Validated with magic byte inspection (PIL). Max dimensions: 10,000 × 10,000 px. |
+| `audio` | Binary File (List) | Optional* | Audio recording(s) for transcription | Max 25 MB per file, max 5 files. Supported: `.wav`, `.mp3`, `.m4a`, `.aac`, `.ogg`, `.flac`. |
+
+*\*At least one of `text`, `image`, or `audio` must be provided. If all three are omitted, the backend returns `400 Bad Request` with `"At least one input (text, image, audio) is required"`.*
 
 ### 3.3 HTTP Status Codes & Error Handling
 
-| Status Code | Reason | Client Handling Strategy |
-| :--- | :--- | :--- |
-| `200 OK` | Analysis completed successfully | Parse `AnalysisResponseDTO` and transition to Result View |
-| `400 Bad Request` | Unreadable image / unsupported file format | Display error alert with suggestions for better lighting |
-| `401 Unauthorized` | Invalid or expired JWT token | Trigger `AuthManager.refreshToken()` or redirect to Login |
-| `413 Payload Too Large` | Image exceeds 10 MB limit | Client-side JPEG recompression before retry |
-| `422 Validation Error` | Missing image field or malformed parameters | Log validation error details |
-| `429 Too Many Requests` | Exceeded 10 requests/minute | Display rate limit countdown using `Retry-After` header |
-| `500 Internal Error` | OCR or inference pipeline failed | Display non-fatal error card with retry option |
-| `503 Service Unavailable` | Backend startup or prewarm incomplete | Alert user that backend is warming up model weights |
+| Status Code | Reason | Cause / Detail | Client Handling Strategy |
+| :--- | :--- | :--- | :--- |
+| `200 OK` | Analysis completed | Pipeline finished successfully | Decode `AnalysisResultResponse` and transition to Result View. |
+| `400 Bad Request` | Validation failure | Missing all inputs, file >10 MB, invalid MIME type, spoofed image, or decompression bomb | Display error toast/alert with the specific backend message (e.g., *"Image file size exceeds maximum limit of 10MB"*). Note: file size rejection returns **400**, not 413. |
+| `401 Unauthorized` | Auth token invalid or expired | Token missing, invalid signature, or expired (60 min default lifetime) | **No refresh token endpoint exists.** Client must clear stored tokens from Keychain via `AuthManager.logout()` and redirect user to Login screen. |
+| `422 Validation Error` | FastAPI schema rejection | Missing required multipart structure or corrupted multipart boundary | Log diagnostic error; retry request creation. |
+| `429 Too Many Requests` | Rate limit exceeded | Exceeded 10 requests/min per IP | Display countdown toast from `Retry-After` header (or parse detail string: `"Rate limit exceeded. Try again in X seconds."`). |
+| `500 Internal Error` | Pipeline processing crash | Unhandled exception in OCR or LLM inference | Display non-fatal error card with retry option and request ID. |
+| `503 Service Unavailable` | Concurrency saturated | Concurrency limiter acquisition timeout (default timeout 0.0s) | Backend returns `{"detail": "Server is busy processing other requests. Please try again shortly."}` with `Retry-After: 5`. Client should display "Server busy" indicator and retry after 5 seconds. |
 
-### 3.4 Response Data Schema (`AnalysisResponseDTO`)
+### 3.4 Response Data Schema (`AnalysisResultResponse`)
+
+The backend returns a unified `AnalysisResultResponse` object containing the clinical card, metadata, and pipeline stage timings:
 
 ```swift
-public struct AnalysisResponseDTO: Decodable, Sendable {
-    public let id: String
-    public let status: String
-    public let detectedText: String?
-    public let medicineName: String?
-    public let genericName: String?
-    public let manufacturer: String?
-    public let activeIngredients: [ActiveIngredientDTO]
-    public let indications: [String]
-    public let dosageInstructions: String?
-    public let contraindications: [String]
-    public let warnings: [String]
-    public let drugInteractions: [DrugInteractionDTO]
-    public let suggestedAlternatives: [AlternativeMedicationDTO]
-    public let confidenceScore: Double
-    public let mandatoryDisclaimer: String
-    public let processingTimeMs: Double
+// MARK: - Reconciled Analysis Response Models
+
+public struct AnalysisResultResponse: Decodable, Sendable {
+    public let analysisId: Int?
+    public let card: AnalysisSummaryCard
+    public let meta: AnalysisMetadata
+    public let timings: [String: Int]?
+    
+    enum CodingKeys: String, CodingKey {
+        case analysisId = "analysis_id"
+        case card
+        case meta
+        case timings
+    }
 }
 
-public struct ActiveIngredientDTO: Decodable, Sendable {
-    public let name: String
-    public let strength: String?
+public struct AnalysisSummaryCard: Decodable, Sendable {
+    public let userText: String?
+    public let ocrText: String?
+    public let llmOutput: String          // Clinical narrative in Markdown format
+    public let retrieved: [RetrievedChunk]?
+    
+    enum CodingKeys: String, CodingKey {
+        case userText = "user_text"
+        case ocrText = "ocr_text"
+        case llmOutput = "llm_output"
+        case retrieved
+    }
 }
 
-public struct DrugInteractionDTO: Decodable, Sendable {
-    public let interactingSubstance: String
-    public let severity: String // "mild", "moderate", "severe"
-    public let description: String
+public struct RetrievedChunk: Decodable, Sendable {
+    public let doc: String?
+    public let score: Double?
+    public let source: String?
 }
 
-public struct AlternativeMedicationDTO: Decodable, Sendable {
-    public let brandName: String
-    public let genericName: String
-    public let reason: String
+public struct AnalysisMetadata: Decodable, Sendable {
+    public let model: String?
+    public let ragUsed: Bool?
+    public let chunksRetrieved: Int?
+    public let ocrStatus: String?        // "success", "no_text_found", "ocr_error", "ocr_disabled"
+    public let ocrConfidence: Double?
+    public let mismatch: String?         // Always null in current backend pipeline
+    public let emergencyFastPath: Bool?
+    
+    enum CodingKeys: String, CodingKey {
+        case model
+        case ragUsed = "rag_used"
+        case chunksRetrieved = "chunks_retrieved"
+        case ocrStatus = "ocr_status"
+        case ocrConfidence = "ocr_confidence"
+        case mismatch
+        case emergencyFastPath = "emergency_fast_path"
+    }
 }
 ```
+
+### 3.5 Clinical Presentation Strategy (Markdown-Driven UI)
+
+> [!IMPORTANT]
+> **No Discrete Clinical JSON Fields:**  
+> The backend does **not** return separate fields for `activeIngredients`, `dosageInstructions`, `contraindications`, etc. Instead, the backend LLM generates a structured, formatted clinical summary within `card.llmOutput` in **Markdown** format (containing headings, bullet points, and warning callouts).
+>
+> The native iOS client must render `card.llmOutput` using SwiftUI's native Markdown rendering support (`Text(LocalizedStringKey(markdown))`) or a dedicated Markdown parser component within an OLED-styled container card, rather than attempting to bind to nonexistent discrete JSON keys.
 
 ---
 
@@ -151,7 +185,7 @@ The following privacy permission keys must be declared with clear user-facing ra
    - Wraps modern `PHPickerViewController` for out-of-process secure image selection.
    - Filters to images only (`PHPickerFilter.images`), single selection mode.
 3. **Client-Side Image Optimization:**
-   - Pre-flight resize: Max dimension 2048px (maintains text sharpness for OCR while reducing payload).
+   - Pre-flight resize: Max dimension 2048px (maintains text sharpness for PaddleOCR while reducing payload).
    - Recompression: Compress to JPEG format with `compressionQuality = 0.85` (typical output: 800 KB – 1.5 MB, well below the 10 MB ceiling).
 
 ### 4.3 Analysis State Machine (`AnalysisViewModel`)
@@ -188,27 +222,31 @@ Following the OLED Monochromatic Design System (Phase 2):
    - Secondary Controls: Flash toggle (top-right), Photo library button (bottom-left), Dismiss button (top-left).
 2. **Preview Screen (`ImagePreviewView`):**
    - Shows captured image centered with rounded corners.
-   - Optional text field: *"Add symptoms or questions (optional)"*.
+   - Optional text field: *"Add symptoms or questions (optional)"* (maps to the `text` multipart field).
    - Dual actions: Secondary button *"Retake"* (OLED outlined), Primary button *"Analyze Medicine"* (OLED solid white).
 3. **Uploading & Processing Screen (`AnalysisProgressView`):**
    - Deterministic upload bar: *"Uploading image... 45%"*.
-   - Processing phase: Monochromatic pulsating HUD: *"Extracting text & verifying pharmacology..."*.
-   - Latency expectation indicator: *"Average analysis time: 2–4 seconds"*.
+   - Processing phase: Monochromatic pulsating HUD: *"Extracting text & analyzing clinical data..."*.
+   - Latency expectation: Indeterminate progress indicator with stage awareness (e.g. *"Running OCR & neural analysis..."*).
+     > [!NOTE]
+     > The claim of *"Average analysis time: 2–4 seconds"* is removed. When running local Llama 3 on M4 CPU/Neural Engine, processing time is typically 10–25 seconds. Cloud API inference runs in 2–4 seconds. Emergency queries complete in <500ms via fast-path. The UI must accommodate this range gracefully without premature timeouts (URLSession timeout recommended: 60s).
 4. **Analysis Result Screen (`AnalysisResultView`):**
-   - Top Header: Medicine Name (Title 1 Bold), Generic Name (Subheadline Zinc `#A1A1AA`).
-   - Status Badge: Monochromatic pill (e.g. `[● Verified Pharmacology]`).
-   - Section Cards (Expandable OLED Cards):
-     - **Active Ingredients:** List of ingredients with strength badges.
-     - **Indications:** Formatted bulleted therapeutic uses.
-     - **Dosage & Administration:** Highlighted dosage instructions.
-     - **Warnings & Contraindications:** Amber/high-contrast boxed advisory.
-     - **Drug Interactions:** Severity-rated interaction items.
-     - **Suggested Alternatives:** Generic alternatives if applicable.
+   - Top Header: Analysis Summary title, formatted timestamp.
+   - Status Badge: Monochromatic badge indicating OCR status rather than verified pharmacology:
+     - `[● Label Text Extracted]` when `meta.ocrStatus == "success"`.
+     - `[▲ Text Detection Low / Absent]` when `meta.ocrStatus == "no_text_found"`.
+     - `[● Direct Query]` when analyzed from text only.
+     *(Note: `meta.mismatch` is null; the backend pipeline does not perform automated clinical mismatch verification.)*
+   - Main Content: Expandable OLED Card rendering `card.llmOutput` as formatted Markdown (sections, therapeutic uses, dosage, and warnings).
+   - Extracted OCR Text Drawer: Optional collapsible card displaying raw `card.ocrText` for clinical transparency.
+   - Knowledge Base Context: Collapsible card listing `card.retrieved` sources if RAG was utilized (`meta.ragUsed == true`).
    - Mandatory Medical Disclaimer footer permanently rendered at bottom.
 5. **Error & Recovery States:**
    - Network timeout: Shows Wi-Fi recovery card with direct link to Settings.
-   - Rate limit (429): Shows cooldown countdown timer.
-   - Unreadable text (400): Displays clear guidance on glare reduction, focus, and framing.
+   - Server busy (503): Shows "Server is busy processing other requests" with a 5-second retry countdown (`Retry-After: 5`).
+   - Rate limit (429): Shows cooldown countdown timer from `Retry-After`.
+   - Unreadable / oversized image (400): Displays clear guidance on glare reduction, focus, and framing, or re-compression failure.
+   - Session expired (401): Alerts user that session expired and navigates to Login.
 
 ---
 
@@ -231,8 +269,12 @@ Phase 7 implementation will follow strict Conventional Commits in logical order:
 ## 7. Sign-Off & Readiness Confirmation
 
 - [x] Host and CI/CD operations baseline fully validated (Phase 6.5).
-- [x] Backend endpoint contract and schemas verified against `app/routes.py`.
-- [x] Concurrency and rate limit constraints documented.
-- [x] iOS architecture and design system aligned.
-- [x] Zero implementation code written in this turn.
+- [x] Backend endpoint contract and schemas audited against actual FastAPI implementation (`backend/main.py`, `backend/core/upload_validator.py`, `backend/core/concurrency.py`).
+- [x] Multipart form fields reconciled: `text`, `image`, `audio` (removed `symptoms`, `mode`, `language`).
+- [x] Response DTO aligned with `AnalysisResultResponse` / `AnalysisSummaryCard` / `AnalysisMetadata`.
+- [x] Error codes corrected: 400 for file size, 503 for concurrency saturation, 401 session expiry without refresh token.
+- [x] Pharmacological verification semantics reconciled: neutral label extraction badge, mismatch null documented.
+- [x] Realistic latency profile documented (10–25s local Ollama / 2–4s cloud / <500ms emergency).
+- [x] Markdown-driven rendering strategy for `llm_output` established.
+- [x] Zero Phase 7 feature code written in this turn.
 - [x] Repository ready for Phase 7 kickoff upon user authorization.
