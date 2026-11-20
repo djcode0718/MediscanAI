@@ -95,14 +95,14 @@ The existing FastAPI backend defines the complete image analysis contract in `ba
 
 ## 4. Response Data Schema & Field-by-Field Mapping
 
-**Source Files:** `backend/main.py:407-442`, `app/core.py:865-920`, `app/formatter.py:4-25`, `ios/.../AnalysisModels.swift`
+**Source Files:** `backend/main.py:407-442`, `app/core.py:865-920`, `app/formatter.py:4-25`, `data/diseases_faiss_data.jsonl`, `ios/.../AnalysisModels.swift`
 
-### 4.1 Response Architecture & Pop Behavior
-In `backend/main.py`, internal pipeline timings (`pipeline_timings`) are **popped** from the result dictionary and merged into `stage_timings`. The API response JSON returns a single top-level `timings` object (`Dict[str, int]`). There is no separate `pipeline_timings` in the HTTP response.
+### 4.1 Response Architecture & Timing Pop Behavior
+In `backend/main.py`, internal pipeline timings (`pipeline_timings`) are **popped** from the result dictionary and merged into `stage_timings`. The API response JSON returns a single top-level `timings` object (`Dict[str, Any]`). There is no separate `pipeline_timings` in the HTTP response.
 
 ### 4.2 Exact Swift DTO Models
 
-The existing models in `ios/MediScanAI/MediScanAI/Core/Networking/Models/Analysis/AnalysisModels.swift` match the backend response contract:
+The models in `ios/MediScanAI/MediScanAI/Core/Networking/Models/Analysis/AnalysisModels.swift` correspond to the backend response contract:
 
 ```swift
 import Foundation
@@ -112,7 +112,7 @@ import Foundation
 public struct RetrievedItem: Codable, Equatable {
     public let key: String
     public let score: Double
-    public let preview: [String: String]?
+    public let preview: [String: String]? // See Section 4.3 for heterogeneous array handling
 
     public init(key: String, score: Double, preview: [String: String]? = nil) {
         self.key = key
@@ -246,7 +246,13 @@ public struct AnalysisResultResponse: Codable, Equatable {
 }
 ```
 
-### 4.3 Field-by-Field Backend-to-Swift Mapping Table
+### 4.3 Type-Safety Notes for Phase 7 Implementation
+1. **Retrieved Preview Heterogeneity:**  
+   In `data/diseases_faiss_data.jsonl` and `app/core.py:585`, the `"symptoms"` candidate attribute is an **array of strings** (`[String]`), while `"disease"`, `"brand_name"`, and `"generic_name"` are strings. Decoding strictly with `[String: String]?` will throw `DecodingError.typeMismatch` when disease chunk symptoms are returned. For Phase 7 feature implementation, `RetrievedItem.preview` should be decoded with a flexible value representation (`AnyCodable` or custom enum decoding `.string(String)` and `.stringArray([String])`).
+2. **Timing Value Types:**  
+   All elapsed duration metrics in `timings` (`*_ms`) are strictly **integers** (`Int`). In the rare event of an unhandled OCR extraction error, the pipeline also inserts a boolean flag (`"ocr_failed": true`).
+
+### 4.4 Field-by-Field Backend-to-Swift Mapping Table
 
 | Backend JSON Path | JSON Type | Nullable? | Swift Struct | Swift Property | CodingKey | Description |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -264,16 +270,16 @@ public struct AnalysisResultResponse: Codable, Equatable {
 | `card.retrieved.graph_drugs` | Array | Yes | `RetrievedEntities` | `graphDrugs: [RetrievedItem]?` | `graph_drugs` | Neo4j drug interaction candidates (if enabled) |
 | `card.retrieved.*[i].key` | String | No | `RetrievedItem` | `key: String` | `key` | Chunk or entity identifier |
 | `card.retrieved.*[i].score` | Float | No | `RetrievedItem` | `score: Double` | `score` | Cross-encoder similarity score |
-| `card.retrieved.*[i].preview` | Object | Yes | `RetrievedItem` | `preview: [String: String]?`| `preview` | Candidate metadata preview dictionary |
+| `card.retrieved.*[i].preview` | Object | Yes | `RetrievedItem` | `preview: [String: String]?`| `preview` | Heterogeneous dictionary (`String` or `[String]`) |
 | `meta` | Object | Yes | `AnalysisResultResponse` | `meta: AnalysisMetadata?` | `meta` | Pipeline metadata container |
 | `meta.ocr_status` | String | No | `AnalysisMetadata` | `ocrStatus: String?` | `ocr_status` | Strict enum: `"SUCCESS"`, `"EMPTY"`, `"FAILED"`, `"SKIPPED"` |
-| `meta.ocr_error_type` | String | Yes | `AnalysisMetadata` | `ocrErrorType: String?` | `ocr_error_type` | Exception class name (e.g. `"RuntimeError"`) |
+| `meta.ocr_error_type` | String | Yes | `AnalysisMetadata` | `ocrErrorType: String?` | `ocr_error_type` | Exception class name if OCR threw error |
 | `meta.mismatch` | String | Yes (always null) | `AnalysisMetadata` | `mismatch: String?` | `mismatch` | Reserved for clinical mismatch verification |
 | `meta.mismatch_details` | String | Yes | `AnalysisMetadata` | `mismatchDetails: String?` | `mismatch_details` | Context note regarding verification status |
 | `meta.fast_path` | Boolean | Yes | `AnalysisMetadata` | `fastPath: Bool?` | `fast_path` | `true` if emergency fast-path engaged |
-| `timings` | Object | Yes | `AnalysisResultResponse` | `timings: [String: Int]?` | `timings` | Milliseconds duration map for all pipeline stages |
+| `timings` | Object | Yes | `AnalysisResultResponse` | `timings: [String: Int]?` | `timings` | Milliseconds duration map (integer durations) |
 
-### 4.4 Clinical Presentation Strategy (Markdown-Driven UI)
+### 4.5 Clinical Presentation Strategy (Markdown-Driven UI)
 
 > [!IMPORTANT]
 > **No Discrete Clinical JSON Fields:**  
@@ -301,7 +307,11 @@ Following the OLED Monochromatic Design System (Phase 2):
    - Deterministic upload bar: *"Uploading image... 45%"*.
    - Processing phase: Monochromatic pulsating HUD: *"Extracting text & analyzing clinical data..."*.
    - Stage awareness: Displays current step (`"Running OCR extraction..."`, `"Searching medical indices..."`, `"Synthesizing clinical guidance..."`).
-   - Latency & Timeout: Client network timeout is **120.0 seconds** (`APIEndpoint.analyze.timeoutInterval = 120.0`). Nominal execution takes 12–30s on M4 CPU (or 2–4s online).
+   - Latency Profile:
+     - **Directly Measured Generation (M4 CPU):** p50 = 22.6s, p95 = 42.9s, max = 51.4s (at 8.3–11.1 tok/sec).
+     - **Directly Measured Emergency Fast-Path:** <500ms end-to-end (guardrail decision 0.01ms).
+     - **Operational Estimates:** Online API 2–4s; PaddleOCR 200–800ms; Wi-Fi upload 2–5s.
+     - **Client Timeout Ceiling:** **120.0 seconds** (`APIEndpoint.analyze.timeoutInterval = 120.0`), providing a 2x failure boundary over peak duration under concurrency.
 4. **Analysis Result Screen (`AnalysisResultView`):**
    - Top Header: Analysis Summary title, formatted timestamp.
    - Status Badge: Monochromatic badge indicating OCR status rather than verified pharmacology:
@@ -347,9 +357,10 @@ Phase 7 implementation will follow strict Conventional Commits in logical order:
 - [x] Multipart form fields reconciled: `text`, `image`, `audio` (removed `symptoms`, `mode`, `language`).
 - [x] Response DTO aligned with `AnalysisResultResponse` / `AnalysisSummaryCard` / `RetrievedEntities` / `RetrievedItem` / `AnalysisMetadata`.
 - [x] Field-by-field mapping table complete with types, nullability, and CodingKeys.
+- [x] Type safety for `preview` (`String` vs `[String]`) and `timings` (`Int` durations, boolean `"ocr_failed"`) fully documented.
 - [x] `meta.ocr_status` values verified as strictly uppercase: `"SUCCESS"`, `"EMPTY"`, `"FAILED"`, `"SKIPPED"`.
 - [x] Audio validation constraints verified: `.wav`, `.mp3`, `.webm`, `.ogg`, `.m4a`, 25MB max, 4 bytes min, 5 clips max.
-- [x] Client timeout justified: 120.0s for `/api/analyze`, 15.0s for standard CRUD endpoints.
+- [x] Latency evidence categorized into directly measured benchmarks vs operational estimates; 120.0s client timeout documented as protective ceiling.
 - [x] History DTO compatibility verified for `GET /api/analyses`, `GET /api/analyses/{id}`, and `DELETE /api/analyses/{id}`.
 - [x] Error codes corrected: 400 for file size, 503 for concurrency saturation with `Retry-After: 5`, 401 session expiry without refresh token.
 - [x] Zero Phase 7 feature code written in this turn.

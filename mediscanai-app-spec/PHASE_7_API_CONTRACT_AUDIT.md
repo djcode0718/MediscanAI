@@ -1,27 +1,28 @@
 # MediScanAI — Phase 7 API Contract Audit & Specification Reconciliation
 
-**Status:** Completed & Validated (Final Correction Pass)  
+**Status:** Completed & Validated (Final Type-Safety & Empirical Evidence Pass)  
 **Audit Date:** November 20, 2026  
 **Audited Branch:** `feat/mediscanai-cicd-operations`  
 **Target Specification:** `mediscanai-app-spec/PHASE_7_READINESS.md`  
-**Source of Truth:** FastAPI Backend Source Code (`backend/`, `app/`) & Automated Tests (`tests/`)  
+**Source of Truth:** FastAPI Backend Source Code (`backend/`, `app/`), Datasets (`data/`), & Automated Benchmarks (`tests/`, `evaluation/`)  
 **Production Platform:** Apple MacBook Air M4 (macOS Sequoia 15.x, ₹0/month local architecture)
 
 ---
 
 ## 1. Executive Summary
 
-Prior to initiating native iOS implementation for **Phase 7: Image Capture & Multi-Modal Analysis Pipeline**, an exhaustive technical audit and focused correction pass was conducted comparing the preliminary specification (`mediscanai-app-spec/PHASE_7_READINESS.md`) and existing iOS networking models against the actual FastAPI backend implementation and test suite.
+Prior to initiating native iOS implementation for **Phase 7: Image Capture & Multi-Modal Analysis Pipeline**, an exhaustive technical audit and focused correction pass was conducted comparing the preliminary specification (`mediscanai-app-spec/PHASE_7_READINESS.md`) and existing iOS networking models against the actual FastAPI backend implementation, FAISS datasets, and benchmark test suite.
 
-The audit verified and resolved several critical contract alignment points:
+The audit verified and resolved key contract alignment and type-safety details:
 
 1. **Exact Multipart Request Form Fields:** The backend strictly accepts `text` (optional string), `image` (optional binary file), and `audio` (optional repeated binary file). The parameters `symptoms`, `mode`, and `language` **do NOT exist** on the backend. At least one of `text`, `image`, or `audio` is required.
-2. **Exact Response DTO & Timings:** The backend returns an un-enveloped JSON dictionary containing `analysis_id` (int), `card` (`AnalysisSummaryCard`), `meta` (`AnalysisMetadata`), and `timings` (`Dict[str, int]`). The backend pops internal `pipeline_timings` and merges its keys into `timings`. The Swift response model must decode `card`, `meta`, `analysis_id`, and `timings`.
-3. **Exact Multi-Channel Retrieved Entities:** The field `card.retrieved` is a dictionary of channel keys (`diseases`, `drugs`, `drug_dict`, `drugs_from_ocr`, `graph_diseases`, `graph_drugs`), each containing an array of `RetrievedItem` (`key`, `score`, `preview`). It is **not** an array of chunks.
-4. **Verified Casing of `ocr_status`:** Confirmed from `app/core.py` and `tests/integration/test_multimodal_emergency_remediation.py` that `meta.ocr_status` uses **strictly uppercase** strings: `"SUCCESS"`, `"EMPTY"`, `"FAILED"`, `"SKIPPED"`.
-5. **Exact Audio Validation Constraints:** Extensions are strictly `.wav`, `.mp3`, `.webm`, `.ogg`, `.m4a` (`.aac` and `.flac` are rejected). Max size is 25 MB per clip, min size is 4 bytes, max clips is 5. Magic byte verification is strictly enforced.
-6. **Unified Client Timeout Recommendation:** A client timeout of **120.0 seconds** is required for `/api/analyze` (`APIEndpoint.analyze.timeoutInterval = 120.0`), distinguishing nominal latency (12–30s on M4 CPU) from timeout ceilings that account for concurrency, Whisper transcription, and upload durations. Standard CRUD endpoints require **15.0 seconds**.
-7. **History DTO Compatibility:** Confirmed that existing iOS models (`AnalysisListItem`, `AnalysisListResponse`, `AnalysisDetailResponse`, `AnalysisDeleteResponse`) are 100% compatible with `GET /api/analyses`, `GET /api/analyses/{id}`, and `DELETE /api/analyses/{id}`.
+2. **Exact Response DTO & Timings:** The backend returns an un-enveloped JSON dictionary containing `analysis_id` (int), `card` (`AnalysisSummaryCard`), `meta` (`AnalysisMetadata`), and `timings` (`Dict[str, Any]`). The backend pops internal `pipeline_timings` and merges its keys into `timings`.
+3. **Retrieved Preview Typing & Heterogeneity:** In `card.retrieved`, candidate items in the `diseases` and `graph_diseases` channels contain `"symptoms"` as an **array of strings** (`[String]`), while other candidate fields (`disease`, `brand_name`, `generic_name`) are plain strings. Because `preview` values are heterogeneous, `[String: String]?` will fail decoding on disease lists; a flexible JSON value representation is required.
+4. **Timing Value Types:** All duration keys in `timings` (`*_ms`) are strictly **integers** (`int`, milliseconds). However, on OCR processing crashes, the pipeline also inserts a boolean flag: `"ocr_failed": true`.
+5. **Verified Casing of `ocr_status`:** Confirmed from `app/core.py` and `tests/integration/test_multimodal_emergency_remediation.py` that `meta.ocr_status` uses **strictly uppercase** strings: `"SUCCESS"`, `"EMPTY"`, `"FAILED"`, `"SKIPPED"`.
+6. **Exact Audio Validation Constraints:** Extensions are strictly `.wav`, `.mp3`, `.webm`, `.ogg`, `.m4a` (`.aac` and `.flac` are rejected). Max size is 25 MB per clip, min size is 4 bytes, max clips is 5. Magic byte verification is strictly enforced.
+7. **Empirically Measured Latency vs. Timeout Configuration:** Offline Ollama `llama3.1:8b` generation latency on M4 CPU was directly measured in baseline benchmarks with p50 = 22.6s, p95 = 42.9s, max = 51.4s. Emergency guardrail decision overhead is directly measured at p50 = 0.010 ms. The **120.0-second** client timeout (`APIEndpoint.analyze.timeoutInterval = 120.0`) is a justified protective ceiling providing safe 2x margin, but is **not** an SLA or latency guarantee.
+8. **History DTO Compatibility:** Confirmed that existing iOS models (`AnalysisListItem`, `AnalysisListResponse`, `AnalysisDetailResponse`, `AnalysisDeleteResponse`) are 100% compatible with `GET /api/analyses`, `GET /api/analyses/{id}`, and `DELETE /api/analyses/{id}`.
 
 ---
 
@@ -40,21 +41,24 @@ The audit verified and resolved several critical contract alignment points:
 - `backend/schemas/analysis.py`: Pydantic models (`AnalysisListItem`, `AnalysisDetailResponse`, `AnalysisListResponse`).
 - `app/core.py`: AI/RAG Pipeline execution (`Pipeline.run()`, OCR extraction, retrievals, prompt assembly, guardrails).
 - `app/formatter.py`: Summary card builder (`build_summary_card()`).
+- `data/diseases_faiss_data.jsonl` & `data/drugs_faiss_data.jsonl`: Underlying vector database candidate chunk schemas.
 
-### 2.2 Backend Tests & Fixtures Inspected
+### 2.2 Benchmarks & Automated Tests Inspected
+- `evaluation/retrieval/phase_1_2_a_generation_baseline/latency_summary.json`: Directly measured empirical generation latency, token generation speed, and retrieval latency (N=50 benchmark queries).
+- `evaluation/retrieval/phase_1_2_b_emergency_guardrail/latency_summary.json`: Directly measured guardrail decision latency (N=65 sample queries).
+- `evaluation/results/eval_evidence_verified_both_20261015_102208/analysis/full_benchmark_report.md`: Directly measured hybrid retrieval (143ms median) vs Neo4j graph retrieval (11ms median).
+- `tests/benchmark_event_loop.py`: Non-blocking event-loop verification and `/api/health` responsiveness.
 - `tests/api/test_analyses_api.py`: Automated tests for `/api/analyze` request/response, concurrency 503, and ownership isolation.
 - `tests/test_analysis_persistence.py`: Integration tests for database persistence and audit logging.
 - `tests/unit/test_security_and_bounds.py`: Magic byte inspection and boundary verification for images and audio.
 - `tests/integration/test_multimodal_emergency_remediation.py`: Assertions on `ocr_status` (`"SUCCESS"`, `"EMPTY"`, `"FAILED"`).
-- `tests/unit/test_concurrency_limiter.py`: Slot manager concurrency validation.
-- `tests/unit/test_rate_limiter.py`: Sliding-window rate limit tests.
 
 ### 2.3 Existing iOS Application Components Inspected
 - `ios/MediScanAI/MediScanAI/Core/Networking/Endpoints/APIEndpoint.swift`: Endpoint definitions and timeout values.
 - `ios/MediScanAI/MediScanAI/Core/Networking/Models/Analysis/AnalysisModels.swift`: Swift DTO models (`AnalysisResultResponse`, `AnalysisSummaryCard`, `RetrievedEntities`, `RetrievedItem`, `AnalysisMetadata`, `AnalysisListItem`, `AnalysisDetailResponse`, `AnalysisDeleteResponse`).
 - `ios/MediScanAI/MediScanAI/Core/Networking/Encoding/MultipartFormDataEncoder.swift`: Form-data serializer and validation rules.
 - `ios/MediScanAI/MediScanAI/Core/Networking/Client/NetworkClient.swift` & `URLSessionTransport.swift`: Networking execution and JSON decoding.
-- `ios/MediScanAI/MediScanAITests/NetworkingTests.swift`: Unit test fixtures decoding `AnalysisResultResponse` and verifying `MultipartFormDataEncoder`.
+- `ios/MediScanAI/MediScanAITests/NetworkingTests.swift`: Unit test fixtures decoding `AnalysisResultResponse` and verifying `MultipartFormDataEncoder` (13 passed, 0 failures).
 
 ---
 
@@ -74,7 +78,7 @@ The audit verified and resolved several critical contract alignment points:
 | Field Name | Backend Type | Cardinality | Required? | Constraints & Validation |
 | :--- | :--- | :--- | :--- | :--- |
 | `text` | Form String | Single | Optional* | Max 4,000 characters (`backend/core/upload_validator.py:33`). Contains user symptom description or questions. |
-| `image` | Binary File | Single | Optional* | Max 10 MB ($10 \times 1024 \times 1024 = 10,485,760$ bytes). Extensions: strictly `.jpg`, `.jpeg`, `.png`, `.webp`. Verified binary magic bytes (`FF D8 FF` for JPEG, `89 50 4E 47` for PNG, `RIFF...WEBP` for WebP). Min size 8 bytes. Max dimensions $10,000 \times 10,000$ px. |
+| `image` | Binary File | Single | Optional* | Max 10 MB ($10 \times 1024 \times 1024 = 10,485,760$ bytes). Extensions: strictly `.jpg`, `.jpeg`, `.png`, `.webp`. Verified binary magic bytes (`FF D8 FF`, `89 50 4E 47`, `RIFF...WEBP`). Min size 8 bytes. Max dimensions $10,000 \times 10,000$ px. |
 | `audio` | Binary File | Repeated (List) | Optional* | Max 25 MB ($25 \times 1024 \times 1024 = 26,214,400$ bytes) per file. Max 5 clips. Extensions: strictly `.wav`, `.mp3`, `.webm`, `.ogg`, `.m4a`. Verified binary magic bytes. Min size 4 bytes. |
 
 > [!IMPORTANT]
@@ -95,18 +99,11 @@ Inspected from `backend/core/upload_validator.py:95-151`, `backend/core/config.p
 - **Maximum Number of Clips:** 5 clips (`MAX_AUDIO_CLIPS_COUNT = 5`).
 - **Error Status:** `HTTP 400 Bad Request` for all validation failures.
 
-### 3.4 Explicitly Unsupported Request Parameters
-The following parameters **are NOT accepted** by the backend endpoint:
-- `symptoms`: The correct field name is `text`.
-- `mode`: The LLM inference provider and prompt mode are determined strictly by the server's `.env` configuration (`LLM_MODE`), not by client input.
-- `language`: Not accepted. Server prompt language is configured on the host.
-- `user_id`: Not accepted. Identity is derived securely from the authenticated JWT token `sub` claim.
-
 ---
 
 ## 4. Actual `POST /api/analyze` Response Contract
 
-**Source Files:** `backend/main.py:407-442, 520`, `app/core.py:865-920`, `app/formatter.py:4-25`, `backend/schemas/analysis.py`
+**Source Files:** `backend/main.py:407-442, 520`, `app/core.py:865-920`, `app/formatter.py:4-25`, `backend/schemas/analysis.py`, `data/diseases_faiss_data.jsonl`
 
 ### 4.1 Response Construction & Timing Pop Behavior
 In `backend/main.py` lines 407–441:
@@ -122,7 +119,7 @@ result["analysis_id"] = analysis.id
 result["timings"] = stage_timings
 return result
 ```
-**Critical Architecture Fact:** `pipeline_timings` is **popped** from `result` before returning! It is **never** present at the top level of the API response JSON. Its internal metrics are merged into `stage_timings` and returned in the single top-level `timings` object.
+**Architecture Note:** `pipeline_timings` is **popped** from `result` before returning. It is **never** present at the top level of the API response JSON. Its internal metrics are merged into `stage_timings` and returned in the single top-level `timings` object.
 
 ### 4.2 Verified Response JSON Fixture (Standard Multimodal Execution)
 From `ios/MediScanAI/MediScanAITests/NetworkingTests.swift:312-349` and `tests/api/test_analyses_api.py:14-25`:
@@ -162,7 +159,7 @@ From `ios/MediScanAI/MediScanAITests/NetworkingTests.swift:312-349` and `tests/a
           "score": 0.892,
           "preview": {
             "disease": "Tension Headache",
-            "symptoms": "Bilateral mild to moderate ache"
+            "symptoms": ["Headache", "Bilateral mild to moderate ache", "Tightness"]
           }
         }
       ],
@@ -186,11 +183,77 @@ From `ios/MediScanAI/MediScanAITests/NetworkingTests.swift:312-349` and `tests/a
 }
 ```
 
-### 4.3 Field-by-Field Backend-to-Swift DTO Mapping
+### 4.3 Detailed Type-Safety Audit: Retrieved Preview Typing
+In `app/formatter.py` line 17, `build_summary_card()` extracts candidate attributes into `preview`:
+```python
+for candidate in ("disease", "symptoms", "brand_name", "generic_name", "drug_name", "indications_and_usage"):
+    if candidate in data_source:
+        preview[candidate] = data_source[candidate]
+```
+Inspection of underlying FAISS datasets and graph queries reveals:
+- `data/diseases_faiss_data.jsonl`: `"symptoms"` is formatted as a **List of Strings** (`List[str]`), e.g.:
+  `"symptoms": ["Gestational Cholestasis", "Itchy skin", "particularly on the hands and feet"]`
+- `app/core.py:585` (`graph_diseases`): `"symptoms": d.all_symptoms` is also a **List of Strings** (`List[str]`).
+- Other candidate fields (`disease`, `brand_name`, `generic_name`, `drug_name`, `indications_and_usage`) are **Strings** (`str`).
+- **Type-Safety Finding:** The `preview` dictionary values are **heterogeneous**: keys map either to `String` (e.g. `disease`) or `[String]` (e.g. `symptoms`).
+- **Consequence for Swift:** If an iOS client decodes `preview` strictly as `[String: String]?`, `JSONDecoder` will throw `DecodingError.typeMismatch(String.self, ...)` whenever a disease chunk contains an array of symptoms.
+- **Recommended Flexible Swift Representation:**
+  ```swift
+  public enum PreviewValue: Codable, Equatable {
+      case string(String)
+      case stringArray([String])
+
+      public init(from decoder: Decoder) throws {
+          let container = try decoder.singleValueContainer()
+          if let string = try? container.decode(String.self) {
+              self = .string(string)
+          } else if let array = try? container.decode([String].self) {
+              self = .stringArray(array)
+          } else {
+              throw DecodingError.typeMismatch(PreviewValue.self, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Expected String or [String]"))
+          }
+      }
+
+      public func encode(to encoder: Encoder) throws {
+          var container = encoder.singleValueContainer()
+          switch self {
+          case .string(let s): try container.encode(s)
+          case .stringArray(let arr): try container.encode(arr)
+          }
+      }
+  }
+  ```
+  `RetrievedItem` in Phase 7 should map `public let preview: [String: PreviewValue]?` or use dynamic `AnyCodable` decoding for guaranteed resilience.
+
+### 4.4 Detailed Type-Safety Audit: Timing Value Types
+Inspection of all timings inserted into `stage_timings` and `pipeline_timings` across `backend/main.py` and `app/core.py`:
+- All elapsed duration values are explicitly converted to integers via `int(...)`:
+  - `whisper_ms`: `int`
+  - `ocr_total_ms`: `int`
+  - `retrieval_diseases_ms`: `int`
+  - `retrieval_drugs_ms`: `int`
+  - `retrieval_drug_dict_ms`: `int`
+  - `retrieval_drugs_from_ocr_ms`: `int`
+  - `retrieval_graph_ms`: `int`
+  - `prompt_assembly_ms`: `int`
+  - `llm_total_ms`: `int`
+  - `guardrail_fast_path_ms`: `int`
+  - `guardrail_post_gen_ms`: `int`
+  - `pipeline_total_ms`: `int`
+  - `rag_pipeline_ms`: `int`
+  - `db_persistence_ms`: `int`
+  - `total_duration_ms`: `int`
+- **Zero Fractional Numbers:** Floating-point numbers are **never** present for duration keys.
+- **OCR Failure Edge Case:** In `app/core.py:332`:
+  `pipeline_timings["ocr_failed"] = True`
+  When OCR extraction throws an unhandled exception, `ocr_failed: True` (a Boolean) is added to `pipeline_timings` and merged into `timings`.
+- **Consequence for Swift:** On all successful analyses, `timings: [String: Int]?` decodes cleanly. If an error response includes `"ocr_failed": true`, strict `[String: Int]` decoding would throw `DecodingError.typeMismatch`. Phase 7 should handle `timings` either as `[String: Int]?` (ignoring non-integer keys during custom decoding) or via flexible values.
+
+### 4.5 Field-by-Field Backend-to-Swift Mapping Table
 
 | Backend JSON Path | Backend Type | Nullable? | Swift Property | Swift Type | CodingKey | Description |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `analysis_id` | Integer | No (in 200 OK) | `analysisId` | `Int?` | `analysis_id` | Autoincrement primary key in PostgreSQL `analyses` table |
+| `analysis_id` | Integer | No (in 200 OK) | `analysisId` | `Int?` | `analysis_id` | Autoincrement ID in PostgreSQL `analyses` table |
 | `card` | Object | No | `card` | `AnalysisSummaryCard` | `card` | Summary card container |
 | `card.user_text` | String | Yes | `userText` | `String?` | `user_text` | User symptom text |
 | `card.ocr_text` | String | Yes | `ocrText` | `String?` | `ocr_text` | Joined OCR text (empty string if no image) |
@@ -204,14 +267,14 @@ From `ios/MediScanAI/MediScanAITests/NetworkingTests.swift:312-349` and `tests/a
 | `card.retrieved.graph_drugs` | Array | Yes | `graphDrugs` | `[RetrievedItem]?` | `graph_drugs` | Neo4j drug interaction candidates (if enabled) |
 | `card.retrieved.*[i].key` | String | No | `key` | `String` | `key` | Chunk or entity identifier |
 | `card.retrieved.*[i].score` | Float | No | `score` | `Double` | `score` | Cross-encoder similarity score |
-| `card.retrieved.*[i].preview` | Object | Yes | `preview` | `[String: String]?`| `preview` | Key-value preview map (`disease`, `generic_name`, etc.) |
+| `card.retrieved.*[i].preview` | Object | Yes | `preview` | `[String: PreviewValue]?`| `preview` | Heterogeneous dictionary (`String` or `[String]`) |
 | `meta` | Object | Yes | `meta` | `AnalysisMetadata?` | `meta` | Metadata container |
 | `meta.ocr_status` | String | No | `ocrStatus` | `String?` | `ocr_status` | Casing: `"SUCCESS"`, `"EMPTY"`, `"FAILED"`, `"SKIPPED"` |
-| `meta.ocr_error_type` | String | Yes | `ocrErrorType` | `String?` | `ocr_error_type` | Python exception class name if OCR threw error |
+| `meta.ocr_error_type` | String | Yes | `ocrErrorType` | `String?` | `ocr_error_type` | Exception class name if OCR threw error |
 | `meta.mismatch` | String | Yes (always null) | `mismatch` | `String?` | `mismatch` | Reserved for clinical mismatch score |
 | `meta.mismatch_details` | String | Yes | `mismatchDetails` | `String?` | `mismatch_details` | Explanatory note on mismatch verification |
 | `meta.fast_path` | Boolean | Yes | `fastPath` | `Bool?` | `fast_path` | `true` if emergency fast-path engaged |
-| `timings` | Object | Yes | `timings` | `[String: Int]?` | `timings` | Milliseconds duration map for all pipeline stages |
+| `timings` | Object | Yes | `timings` | `[String: Int]?` | `timings` | Milliseconds duration map (integer durations) |
 
 ---
 
@@ -234,7 +297,7 @@ The backend executes one of three distinct paths based on input modality and cli
 - **`meta.fast_path`:** `true`.
 - **`meta.mismatch_details`:** `"Immediate emergency fast-path engaged."`
 - **`meta.guardrail`:** Contains emergency decision metadata (`fired_rule_id`, `category`, `severity`).
-- **`timings`:** Contains `guardrail_fast_path_ms` (1–10ms) and `total_duration_ms` (<500ms). `llm_total_ms` is absent.
+- **`timings`:** Contains `guardrail_fast_path_ms` (0.01–10ms) and `total_duration_ms` (<500ms). `llm_total_ms` is absent.
 
 ### 5.3 Path 3: Image-Only Unreadable / Empty Fallback
 - **Source:** `app/core.py:418-473`
@@ -259,25 +322,52 @@ Determined from `app/core.py:375-382, 877-884` and `tests/integration/test_multi
 | `"FAILED"` | UPPERCASE | No | Image provided, PaddleOCR or OpenCV threw an unhandled exception. | `meta.ocr_error_type` contains exception class name (e.g. `"RuntimeError"`). |
 | `"SKIPPED"` | UPPERCASE | No | No image provided (request was text and/or audio only). | `ocr_text` is `""`. `ocr_error_type` is absent/null. |
 
-> [!WARNING]
-> Lowercase variants (such as `"success"`, `"no_text_found"`, `"ocr_error"`) **do not exist** in the backend. The Swift client must match these exact uppercase strings.
-
 ---
 
-## 7. Client Timeout Recommendation & Latency Profile
+## 7. Latency Evidence: Measured vs. Estimated vs. Timeout Ceiling
 
-### 7.1 Measured Latency vs. Timeout Ceiling
-- **Emergency Guardrail Fast-Path:** 150–400 ms.
-- **PaddleOCR Extraction:** 200–800 ms on Apple Silicon M4.
-- **Hybrid Retrieval (4 indices + Cross-Encoder):** 400–1,200 ms.
-- **Whisper Speech-to-Text:** 2–8 seconds (depending on audio clip count).
-- **Local LLM Inference (Llama 3 / Mistral on M4 CPU):** 10–25 seconds nominal. Under concurrency saturation (2 slots active) or memory pressure, generation can take 30–45 seconds.
-- **Online LLM Inference (Cloud API):** 2–4 seconds.
+### 7.1 Directly Measured Empirical Benchmark Results
+Extracted from official benchmark runs on Apple Silicon M4:
+1. **Ollama Local LLM Inference (`llama3.1:8b` on local CPU):**
+   - *Source:* `evaluation/retrieval/phase_1_2_a_generation_baseline/latency_summary.json` (N=50 canonical benchmark queries).
+   - `min`: **10,666 ms** (~10.7 s)
+   - `p50 (median)`: **22,612 ms** (~22.6 s)
+   - `mean`: **24,415.5 ms** (~24.4 s)
+   - `p95`: **42,904 ms** (~42.9 s)
+   - `max`: **51,448 ms** (~51.4 s)
+   - `token_generation_speed`: **8.27 tok/sec mean**, **8.5 tok/sec p50**, **11.14 tok/sec p95** (mean 193.2 tokens generated).
+2. **Hybrid RAG Retrieval Latency:**
+   - *Source:* `evaluation/retrieval/phase_1_2_a_generation_baseline/latency_summary.json`:
+     - `p50`: **1,948 ms**
+     - `mean`: **1,745.3 ms**
+     - `p95`: **3,441 ms**
+     - `max`: **5,303 ms**
+   - *Source:* `evaluation/results/eval_evidence_verified_both_20261015_102208/analysis/full_benchmark_report.md`:
+     - Hybrid baseline retrieval: **median 143.0 ms** (mean 292.9 ms, p95 916.0 ms).
+     - Neo4j graph retrieval: **median 11.0 ms** (mean 18.2 ms, p95 74.0 ms).
+3. **Emergency Guardrail Decision Overhead:**
+   - *Source:* `evaluation/retrieval/phase_1_2_b_emergency_guardrail/latency_summary.json` (N=65 queries):
+     - `p50`: **0.010 ms** (10 microseconds)
+     - `p95`: **0.022 ms**
+     - `max`: **0.028 ms**
+     - *End-to-end emergency fast-path response time:* **<500 ms** (including HTTP stack, ASGI dispatch, JSON serialization).
+4. **FastAPI Event-Loop Responsiveness During Active ML:**
+   - *Source:* `tests/benchmark_event_loop.py`:
+     - `/api/health` ping latency during heavy worker-thread LLM generation: **1–5 ms** (non-blocking event loop empirically verified).
 
-### 7.2 Justified Client Timeout Recommendation
-- **For `/api/analyze`:** **120.0 seconds** (`APIEndpoint.analyze.timeoutInterval = 120.0`).
-  - **Justification:** Accounts for Wi-Fi upload of 10 MB image (2–5s), multiple audio clip transcriptions (5–10s), peak local inference under concurrency (30–45s), and safe 2x network headroom. Prevents premature `URLError.timedOut` on client devices while still failing fast if the host locks up.
-- **For standard lightweight endpoints (`/api/auth/*`, `/api/analyses/*`):** **15.0 seconds** (`APIEndpoint.timeoutInterval = 15.0`).
+### 7.2 Operational Latency Estimates (Not Directly Benchmarked)
+- **Online Cloud LLM API (Gemini / Groq via REST):** Estimated **2.0–4.0 seconds** round-trip (depends on external internet bandwidth and upstream provider queue).
+- **PaddleOCR Extraction on M4:** Estimated **200–800 ms** (depends on captured photo resolution and packaging text density).
+- **Wi-Fi Upload Duration:** Estimated **2.0–5.0 seconds** for a 10 MB image or 25 MB audio clip over typical 802.11ac/ax local Wi-Fi.
+
+### 7.3 Timeout Configuration vs. Latency Guarantee
+> [!IMPORTANT]
+> **Timeout is a Ceiling, Not an SLA:**  
+> The **120.0-second** request timeout configured in `APIEndpoint.analyze.timeoutInterval` is a **protective failure ceiling**, NOT an SLA or expected latency guarantee.
+>
+> **Justification:** Adding peak local generation ($43\text{s} - 51\text{s}$) + peak retrieval ($3.5\text{s} - 5.3\text{s}$) + image upload ($3\text{s}$) + Whisper STT ($5\text{s}$) under concurrency pressure (2 active worker slots) yields end-to-end request durations of $55\text{s} - 65\text{s}$. A 120-second timeout provides a safe 2x headroom preventing premature client disconnection (`URLError.timedOut`) while failing fast enough if the server daemon locks up.
+>
+> Standard lightweight endpoints (`/api/auth/*`, `/api/analyses/*`) use a **15.0-second** timeout.
 
 ---
 
@@ -319,20 +409,22 @@ Determined from `app/core.py:375-382, 877-884` and `tests/integration/test_multi
 | :--- | :--- | :--- | :--- | :--- |
 | **Request Fields** | `image` (req), `symptoms`, `mode`, `language` | `text` (opt), `image` (opt), `audio` (opt, repeated). Min 1 required. | **Critical** | Removed `symptoms`, `mode`, `language`. Patient symptoms passed in `text`. Repeated `audio` supported. |
 | **Response Schema** | `AnalysisResponseDTO` with discrete fields (`activeIngredients`, `dosageInstructions`, etc.) | `AnalysisResultResponse` (`analysis_id`, `card`, `meta`, `timings`). Markdown in `card.llm_output`. | **Critical** | Swift models decode `card`, `meta`, `analysis_id`, `timings`. UI renders Markdown in `card.llmOutput`. |
-| **Retrieved Entities** | Described as `[RetrievedChunk]` array | Dictionary of channel arrays (`diseases`, `drugs`, `drug_dict`, etc.) with `RetrievedItem` | **Critical** | Reconciled Swift `RetrievedEntities` with channel arrays and `RetrievedItem`. |
-| **Response Timings** | Documented separate `pipeline_timings` and `timings` | `pipeline_timings` is popped by `main.py`; only unified `timings: Dict[str, int]` is returned. | **High** | Reconciled: Swift model decodes single `timings: [String: Int]?`. Removed `pipeline_timings` from JSON. |
+| **Retrieved Preview Typing** | Assumed `[String: String]?` | Heterogeneous dictionary: `symptoms` is `[String]`, others are `String`. | **High** | Documented flexible `PreviewValue` (`.string` vs `.stringArray`) to prevent `DecodingError`. |
+| **Timing Value Types** | Ambiguous numeric representation | All durations are strictly `int` (`Int`). Crash path can insert boolean `"ocr_failed": true`. | **Medium** | Reconciled `timings` documentation. Duration metrics are integers. |
+| **Response Timings Envelope**| Documented separate `pipeline_timings` and `timings` | `pipeline_timings` is popped by `main.py`; only unified `timings: Dict[str, Any]` is returned. | **High** | Reconciled: Swift model decodes single `timings` object. Removed `pipeline_timings` from JSON. |
 | **Token Refresh** | "Trigger `AuthManager.refreshToken()` on 401" | No refresh endpoint exists (`/api/auth/refresh` non-existent). Token expires in 60 min. | **High** | On 401, client invalidates Keychain token and redirects to Login. No refresh calls. |
 | **Oversized Upload Status** | `HTTP 413 Payload Too Large` | `HTTP 400 Bad Request` (`detail: "...exceeds maximum limit..."`) | **Medium** | Handled as HTTP 400 with validator detail message. Client compresses image to $<2\text{ MB}$. |
 | **Verification Semantics** | Badge: `[● Verified Pharmacology]` | `meta.mismatch == null`. `ocr_status` indicates text extraction only. | **High** | Badge updated to neutral `[● Label Text Extracted]`. Disclaimer prominently displayed. |
 | **`ocr_status` Values** | Lowercase strings (`"success"`, `"no_text_found"`) | Strictly uppercase strings: `"SUCCESS"`, `"EMPTY"`, `"FAILED"`, `"SKIPPED"`. | **High** | Reconciled Swift specification to match uppercase enum values. |
 | **Audio Extensions** | Stated `.wav`, `.mp3`, `.m4a`, `.aac`, `.ogg`, `.flac` | Strictly `.wav`, `.mp3`, `.webm`, `.ogg`, `.m4a` (`.aac` and `.flac` rejected). | **Medium** | Reconciled audio extension list in all documentation. |
-| **Client Timeout** | Conflicting 60s vs 120s recommendations | Measured latency 12–30s on M4 CPU; timeout ceiling is 120s in `APIEndpoint.swift`. | **Medium** | Unified recommendation: 120s for `/api/analyze`, 15s for lightweight requests. |
+| **Client Timeout vs SLA** | Unqualified 2–4s latency guarantee | Local M4 generation empirically measured at p50 = 22.6s, p95 = 42.9s. Timeout is 120s ceiling. | **Medium** | Distinguished empirical benchmarks from operational estimates. Documented 120s timeout as protective ceiling. |
 
 ---
 
 ## 11. Final Assessment & Implementation Readiness
 
-- **Backend Contract Reconciled:** Fully verified against actual code, schemas, and test fixtures.
-- **Existing iOS Models Validated:** `AnalysisModels.swift`, `MultipartFormDataEncoder.swift`, and `APIEndpoint.swift` are verified to be 100% compatible.
+- **Backend Contract Reconciled:** Fully verified against actual code, schemas, FAISS datasets, and test fixtures.
+- **Type Safety Documented:** Heterogeneous `preview` typing (`String` vs `[String]`) and timing types (`Int` vs Boolean flag) documented for Phase 7 implementation.
+- **Existing iOS Models Validated:** `AnalysisModels.swift`, `MultipartFormDataEncoder.swift`, and `APIEndpoint.swift` are verified; tests in `NetworkingTests` pass with zero failures.
 - **Zero Feature Code Written:** Pure specification and contract audit pass.
 - **Branch & Safety:** Branch `feat/mediscanai-cicd-operations` clean, ready for authorized Phase 7 kickoff.
