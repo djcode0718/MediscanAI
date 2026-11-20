@@ -1,6 +1,6 @@
 # MediScanAI — Phase 7 API Contract Audit & Specification Reconciliation
 
-**Status:** Completed & Validated (Final Type-Safety & Empirical Evidence Pass)  
+**Status:** Completed & Validated (Final Type-Safety & Evidence Pass)  
 **Audit Date:** November 20, 2026  
 **Audited Branch:** `feat/mediscanai-cicd-operations`  
 **Target Specification:** `mediscanai-app-spec/PHASE_7_READINESS.md`  
@@ -17,12 +17,13 @@ The audit verified and resolved key contract alignment and type-safety details:
 
 1. **Exact Multipart Request Form Fields:** The backend strictly accepts `text` (optional string), `image` (optional binary file), and `audio` (optional repeated binary file). The parameters `symptoms`, `mode`, and `language` **do NOT exist** on the backend. At least one of `text`, `image`, or `audio` is required.
 2. **Exact Response DTO & Timings:** The backend returns an un-enveloped JSON dictionary containing `analysis_id` (int), `card` (`AnalysisSummaryCard`), `meta` (`AnalysisMetadata`), and `timings` (`Dict[str, Any]`). The backend pops internal `pipeline_timings` and merges its keys into `timings`.
-3. **Retrieved Preview Typing & Heterogeneity:** In `card.retrieved`, candidate items in the `diseases` and `graph_diseases` channels contain `"symptoms"` as an **array of strings** (`[String]`), while other candidate fields (`disease`, `brand_name`, `generic_name`) are plain strings. Because `preview` values are heterogeneous, `[String: String]?` will fail decoding on disease lists; a flexible JSON value representation is required.
-4. **Timing Value Types:** All duration keys in `timings` (`*_ms`) are strictly **integers** (`int`, milliseconds). However, on OCR processing crashes, the pipeline also inserts a boolean flag: `"ocr_failed": true`.
+3. **Retrieved Preview Typing & Heterogeneity:** In `card.retrieved`, candidate items in the `diseases` and `graph_diseases` channels contain `"symptoms"` as an **array of strings** (`[String]`), while other candidate fields (`disease`, `brand_name`, `generic_name`) are plain strings. Because `preview` values are heterogeneous, `[String: String]?` will fail decoding on disease lists; a flexible `PreviewValue` representation (`.string` vs `.stringArray`) is required.
+4. **Timing Value Types:** All duration keys in `timings` (`*_ms`) are strictly **integers** (`int`, milliseconds). However, on OCR processing crashes, the pipeline also inserts a boolean flag: `"ocr_failed": true`. The Swift representation must decode `timings` using `[String: TimingValue]?` (`.integer` vs `.boolean`).
 5. **Verified Casing of `ocr_status`:** Confirmed from `app/core.py` and `tests/integration/test_multimodal_emergency_remediation.py` that `meta.ocr_status` uses **strictly uppercase** strings: `"SUCCESS"`, `"EMPTY"`, `"FAILED"`, `"SKIPPED"`.
 6. **Exact Audio Validation Constraints:** Extensions are strictly `.wav`, `.mp3`, `.webm`, `.ogg`, `.m4a` (`.aac` and `.flac` are rejected). Max size is 25 MB per clip, min size is 4 bytes, max clips is 5. Magic byte verification is strictly enforced.
 7. **Empirically Measured Latency vs. Timeout Configuration:** Offline Ollama `llama3.1:8b` generation latency on M4 CPU was directly measured in baseline benchmarks with p50 = 22.6s, p95 = 42.9s, max = 51.4s. Emergency guardrail decision overhead is directly measured at p50 = 0.010 ms. The **120.0-second** client timeout (`APIEndpoint.analyze.timeoutInterval = 120.0`) is a justified protective ceiling providing safe 2x margin, but is **not** an SLA or latency guarantee.
 8. **History DTO Compatibility:** Confirmed that existing iOS models (`AnalysisListItem`, `AnalysisListResponse`, `AnalysisDetailResponse`, `AnalysisDeleteResponse`) are 100% compatible with `GET /api/analyses`, `GET /api/analyses/{id}`, and `DELETE /api/analyses/{id}`.
+9. **Clinical Terminology Alignment:** Replaced language implying "clinically verified insights" with accurate phrasing: "AI-generated health information and medicine-label analysis based on OCR text extraction and reference retrieval."
 
 ---
 
@@ -210,7 +211,13 @@ Inspection of underlying FAISS datasets and graph queries reveals:
           } else if let array = try? container.decode([String].self) {
               self = .stringArray(array)
           } else {
-              throw DecodingError.typeMismatch(PreviewValue.self, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Expected String or [String]"))
+              throw DecodingError.typeMismatch(
+                  PreviewValue.self,
+                  DecodingError.Context(
+                      codingPath: decoder.codingPath,
+                      debugDescription: "Expected String or [String] for PreviewValue"
+                  )
+              )
           }
       }
 
@@ -223,31 +230,60 @@ Inspection of underlying FAISS datasets and graph queries reveals:
       }
   }
   ```
-  `RetrievedItem` in Phase 7 should map `public let preview: [String: PreviewValue]?` or use dynamic `AnyCodable` decoding for guaranteed resilience.
+  `RetrievedItem` in Phase 7 should map `public let preview: [String: PreviewValue]?`.
 
 ### 4.4 Detailed Type-Safety Audit: Timing Value Types
 Inspection of all timings inserted into `stage_timings` and `pipeline_timings` across `backend/main.py` and `app/core.py`:
 - All elapsed duration values are explicitly converted to integers via `int(...)`:
-  - `whisper_ms`: `int`
-  - `ocr_total_ms`: `int`
-  - `retrieval_diseases_ms`: `int`
-  - `retrieval_drugs_ms`: `int`
-  - `retrieval_drug_dict_ms`: `int`
-  - `retrieval_drugs_from_ocr_ms`: `int`
-  - `retrieval_graph_ms`: `int`
-  - `prompt_assembly_ms`: `int`
-  - `llm_total_ms`: `int`
-  - `guardrail_fast_path_ms`: `int`
-  - `guardrail_post_gen_ms`: `int`
-  - `pipeline_total_ms`: `int`
-  - `rag_pipeline_ms`: `int`
-  - `db_persistence_ms`: `int`
-  - `total_duration_ms`: `int`
+  `whisper_ms`, `ocr_total_ms`, `retrieval_diseases_ms`, `retrieval_drugs_ms`, `retrieval_drug_dict_ms`, `retrieval_drugs_from_ocr_ms`, `retrieval_graph_ms`, `prompt_assembly_ms`, `llm_total_ms`, `guardrail_fast_path_ms`, `guardrail_post_gen_ms`, `pipeline_total_ms`, `rag_pipeline_ms`, `db_persistence_ms`, `total_duration_ms`.
 - **Zero Fractional Numbers:** Floating-point numbers are **never** present for duration keys.
 - **OCR Failure Edge Case:** In `app/core.py:332`:
   `pipeline_timings["ocr_failed"] = True`
   When OCR extraction throws an unhandled exception, `ocr_failed: True` (a Boolean) is added to `pipeline_timings` and merged into `timings`.
-- **Consequence for Swift:** On all successful analyses, `timings: [String: Int]?` decodes cleanly. If an error response includes `"ocr_failed": true`, strict `[String: Int]` decoding would throw `DecodingError.typeMismatch`. Phase 7 should handle `timings` either as `[String: Int]?` (ignoring non-integer keys during custom decoding) or via flexible values.
+- **Consequence for Swift:** If an error response includes `"ocr_failed": true`, strict `[String: Int]` decoding throws `DecodingError.typeMismatch`.
+- **Recommended Flexible Swift Timing Representation:**
+  ```swift
+  public enum TimingValue: Codable, Equatable {
+      case integer(Int)
+      case boolean(Bool)
+
+      public init(from decoder: Decoder) throws {
+          let container = try decoder.singleValueContainer()
+          if let intVal = try? container.decode(Int.self) {
+              self = .integer(intVal)
+          } else if let boolVal = try? container.decode(Bool.self) {
+              self = .boolean(boolVal)
+          } else {
+              throw DecodingError.typeMismatch(
+                  TimingValue.self,
+                  DecodingError.Context(
+                      codingPath: decoder.codingPath,
+                      debugDescription: "Expected Int or Bool for TimingValue"
+                  )
+              )
+          }
+      }
+
+      public func encode(to encoder: Encoder) throws {
+          var container = encoder.singleValueContainer()
+          switch self {
+          case .integer(let i): try container.encode(i)
+          case .boolean(let b): try container.encode(b)
+          }
+      }
+
+      public var intValue: Int? {
+          if case .integer(let i) = self { return i }
+          return nil
+      }
+
+      public var boolValue: Bool? {
+          if case .boolean(let b) = self { return b }
+          return nil
+      }
+  }
+  ```
+  `AnalysisResultResponse` maps `public let timings: [String: TimingValue]?`.
 
 ### 4.5 Field-by-Field Backend-to-Swift Mapping Table
 
@@ -271,10 +307,10 @@ Inspection of all timings inserted into `stage_timings` and `pipeline_timings` a
 | `meta` | Object | Yes | `meta` | `AnalysisMetadata?` | `meta` | Metadata container |
 | `meta.ocr_status` | String | No | `ocrStatus` | `String?` | `ocr_status` | Casing: `"SUCCESS"`, `"EMPTY"`, `"FAILED"`, `"SKIPPED"` |
 | `meta.ocr_error_type` | String | Yes | `ocrErrorType` | `String?` | `ocr_error_type` | Exception class name if OCR threw error |
-| `meta.mismatch` | String | Yes (always null) | `mismatch` | `String?` | `mismatch` | Reserved for clinical mismatch score |
+| `meta.mismatch` | String | Yes (always null) | `mismatch` | `String?` | `mismatch` | Reserved for clinical mismatch verification |
 | `meta.mismatch_details` | String | Yes | `mismatchDetails` | `String?` | `mismatch_details` | Explanatory note on mismatch verification |
 | `meta.fast_path` | Boolean | Yes | `fastPath` | `Bool?` | `fast_path` | `true` if emergency fast-path engaged |
-| `timings` | Object | Yes | `timings` | `[String: Int]?` | `timings` | Milliseconds duration map (integer durations) |
+| `timings` | Object | Yes | `timings` | `[String: TimingValue]?` | `timings` | Milliseconds duration map (`Int` durations & `Bool` flags) |
 
 ---
 
@@ -410,7 +446,7 @@ Extracted from official benchmark runs on Apple Silicon M4:
 | **Request Fields** | `image` (req), `symptoms`, `mode`, `language` | `text` (opt), `image` (opt), `audio` (opt, repeated). Min 1 required. | **Critical** | Removed `symptoms`, `mode`, `language`. Patient symptoms passed in `text`. Repeated `audio` supported. |
 | **Response Schema** | `AnalysisResponseDTO` with discrete fields (`activeIngredients`, `dosageInstructions`, etc.) | `AnalysisResultResponse` (`analysis_id`, `card`, `meta`, `timings`). Markdown in `card.llm_output`. | **Critical** | Swift models decode `card`, `meta`, `analysis_id`, `timings`. UI renders Markdown in `card.llmOutput`. |
 | **Retrieved Preview Typing** | Assumed `[String: String]?` | Heterogeneous dictionary: `symptoms` is `[String]`, others are `String`. | **High** | Documented flexible `PreviewValue` (`.string` vs `.stringArray`) to prevent `DecodingError`. |
-| **Timing Value Types** | Ambiguous numeric representation | All durations are strictly `int` (`Int`). Crash path can insert boolean `"ocr_failed": true`. | **Medium** | Reconciled `timings` documentation. Duration metrics are integers. |
+| **Timing Value Types** | Ambiguous numeric representation | All durations are strictly `int` (`Int`). Crash path can insert boolean `"ocr_failed": true`. | **Medium** | Reconciled `timings` documentation to `[String: TimingValue]?`. Duration metrics are integers. |
 | **Response Timings Envelope**| Documented separate `pipeline_timings` and `timings` | `pipeline_timings` is popped by `main.py`; only unified `timings: Dict[str, Any]` is returned. | **High** | Reconciled: Swift model decodes single `timings` object. Removed `pipeline_timings` from JSON. |
 | **Token Refresh** | "Trigger `AuthManager.refreshToken()` on 401" | No refresh endpoint exists (`/api/auth/refresh` non-existent). Token expires in 60 min. | **High** | On 401, client invalidates Keychain token and redirects to Login. No refresh calls. |
 | **Oversized Upload Status** | `HTTP 413 Payload Too Large` | `HTTP 400 Bad Request` (`detail: "...exceeds maximum limit..."`) | **Medium** | Handled as HTTP 400 with validator detail message. Client compresses image to $<2\text{ MB}$. |
@@ -424,7 +460,10 @@ Extracted from official benchmark runs on Apple Silicon M4:
 ## 11. Final Assessment & Implementation Readiness
 
 - **Backend Contract Reconciled:** Fully verified against actual code, schemas, FAISS datasets, and test fixtures.
-- **Type Safety Documented:** Heterogeneous `preview` typing (`String` vs `[String]`) and timing types (`Int` vs Boolean flag) documented for Phase 7 implementation.
-- **Existing iOS Models Validated:** `AnalysisModels.swift`, `MultipartFormDataEncoder.swift`, and `APIEndpoint.swift` are verified; tests in `NetworkingTests` pass with zero failures.
+- **Type Safety Documented:** Heterogeneous `preview` typing (`PreviewValue`) and timing types (`TimingValue`) documented for Phase 7 implementation.
+- **Explicit Test Requirements Added:** Documented that existing 13 passing tests in `NetworkingTests.swift` used flat mock strings and did not test array `symptoms` or boolean `ocr_failed`. Added two explicit test requirements for Phase 7 implementation:
+  1. Decode a response fixture where `card.retrieved.diseases[0].preview.symptoms` is `[String]`.
+  2. Decode an error response fixture where `timings["ocr_failed"]` is `true`.
+- **Existing iOS Models Validated:** Foundation networking and multipart encoder are verified.
 - **Zero Feature Code Written:** Pure specification and contract audit pass.
 - **Branch & Safety:** Branch `feat/mediscanai-cicd-operations` clean, ready for authorized Phase 7 kickoff.

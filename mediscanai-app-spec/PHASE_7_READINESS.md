@@ -1,7 +1,7 @@
 # MediScanAI — Phase 7 Readiness & Technical Specification
 ## Image Capture & Multi-Modal Analysis Pipeline
 
-**Status:** Specification Reconciled & Verified Against Backend Contract (Final Correction Pass)  
+**Status:** Specification Reconciled & Verified Against Backend Contract (Final Type-Safety & Evidence Pass)  
 **Target Platform:** iOS 17.0+ (SwiftUI, Swift 5 / Concurrency)  
 **Host Backend:** FastAPI + PaddleOCR + FAISS + Llama 3 / Medical KG  
 **Date:** November 20, 2026  
@@ -11,7 +11,7 @@
 
 ## 1. Executive Summary & Boundaries
 
-Phase 7 brings the core vision of MediScanAI to life on native iOS: allowing patients and clinicians to photograph or select medicine packaging, blister packs, bottles, or prescriptions, transmit the image securely to the local backend, and receive verified clinical insights with full active-ingredient, indication, dosage, and interaction analysis.
+Phase 7 brings the core vision of MediScanAI to life on native iOS: allowing patients and clinicians to photograph or select medicine packaging, blister packs, bottles, or prescriptions, transmit the image securely to the local backend, and receive AI-generated health information and medicine-label analysis based on OCR text extraction and reference retrieval.
 
 > [!IMPORTANT]
 > **Strict Phase Boundary:**  
@@ -102,19 +102,97 @@ In `backend/main.py`, internal pipeline timings (`pipeline_timings`) are **poppe
 
 ### 4.2 Exact Swift DTO Models
 
-The models in `ios/MediScanAI/MediScanAI/Core/Networking/Models/Analysis/AnalysisModels.swift` correspond to the backend response contract:
+The recommended models for Phase 7 implementation provide full type-safety for heterogeneous preview values and non-integer timing flags:
 
 ```swift
 import Foundation
+
+// MARK: - Heterogeneous Preview Value
+
+public enum PreviewValue: Codable, Equatable {
+    case string(String)
+    case stringArray([String])
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let string = try? container.decode(String.self) {
+            self = .string(string)
+        } else if let array = try? container.decode([String].self) {
+            self = .stringArray(array)
+        } else {
+            throw DecodingError.typeMismatch(
+                PreviewValue.self,
+                DecodingError.Context(
+                    codingPath: decoder.codingPath,
+                    debugDescription: "Expected String or [String] for PreviewValue"
+                )
+            )
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .string(let s):
+            try container.encode(s)
+        case .stringArray(let arr):
+            try container.encode(arr)
+        }
+    }
+}
+
+// MARK: - Heterogeneous Timing Value
+
+public enum TimingValue: Codable, Equatable {
+    case integer(Int)
+    case boolean(Bool)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let intVal = try? container.decode(Int.self) {
+            self = .integer(intVal)
+        } else if let boolVal = try? container.decode(Bool.self) {
+            self = .boolean(boolVal)
+        } else {
+            throw DecodingError.typeMismatch(
+                TimingValue.self,
+                DecodingError.Context(
+                    codingPath: decoder.codingPath,
+                    debugDescription: "Expected Int or Bool for TimingValue"
+                )
+            )
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .integer(let i):
+            try container.encode(i)
+        case .boolean(let b):
+            try container.encode(b)
+        }
+    }
+
+    public var intValue: Int? {
+        if case .integer(let i) = self { return i }
+        return nil
+    }
+
+    public var boolValue: Bool? {
+        if case .boolean(let b) = self { return b }
+        return nil
+    }
+}
 
 // MARK: - Retrieved Entity Item
 
 public struct RetrievedItem: Codable, Equatable {
     public let key: String
     public let score: Double
-    public let preview: [String: String]? // See Section 4.3 for heterogeneous array handling
+    public let preview: [String: PreviewValue]?
 
-    public init(key: String, score: Double, preview: [String: String]? = nil) {
+    public init(key: String, score: Double, preview: [String: PreviewValue]? = nil) {
         self.key = key
         self.score = score
         self.preview = preview
@@ -223,13 +301,13 @@ public struct AnalysisResultResponse: Codable, Equatable {
     public let card: AnalysisSummaryCard
     public let meta: AnalysisMetadata?
     public let analysisId: Int?
-    public let timings: [String: Int]?
+    public let timings: [String: TimingValue]?
 
     public init(
         card: AnalysisSummaryCard,
         meta: AnalysisMetadata? = nil,
         analysisId: Int? = nil,
-        timings: [String: Int]? = nil
+        timings: [String: TimingValue]? = nil
     ) {
         self.card = card
         self.meta = meta
@@ -248,19 +326,19 @@ public struct AnalysisResultResponse: Codable, Equatable {
 
 ### 4.3 Type-Safety Notes for Phase 7 Implementation
 1. **Retrieved Preview Heterogeneity:**  
-   In `data/diseases_faiss_data.jsonl` and `app/core.py:585`, the `"symptoms"` candidate attribute is an **array of strings** (`[String]`), while `"disease"`, `"brand_name"`, and `"generic_name"` are strings. Decoding strictly with `[String: String]?` will throw `DecodingError.typeMismatch` when disease chunk symptoms are returned. For Phase 7 feature implementation, `RetrievedItem.preview` should be decoded with a flexible value representation (`AnyCodable` or custom enum decoding `.string(String)` and `.stringArray([String])`).
+   In `data/diseases_faiss_data.jsonl` and `app/core.py:585`, the `"symptoms"` candidate attribute is an **array of strings** (`[String]`), while `"disease"`, `"brand_name"`, and `"generic_name"` are strings. Decoding strictly with `[String: String]?` will throw `DecodingError.typeMismatch` when disease chunk symptoms are returned. The recommended `PreviewValue` enum handles both cases safely.
 2. **Timing Value Types:**  
-   All elapsed duration metrics in `timings` (`*_ms`) are strictly **integers** (`Int`). In the rare event of an unhandled OCR extraction error, the pipeline also inserts a boolean flag (`"ocr_failed": true`).
+   All elapsed duration metrics ending in `_ms` in `timings` are strictly **integers** (`Int`, represented as `TimingValue.integer(Int)`). In the event of an unhandled OCR extraction error, the pipeline also inserts a boolean flag (`"ocr_failed": true`, represented as `TimingValue.boolean(Bool)`). The `[String: TimingValue]` map avoids `typeMismatch` in all execution paths.
 
 ### 4.4 Field-by-Field Backend-to-Swift Mapping Table
 
 | Backend JSON Path | JSON Type | Nullable? | Swift Struct | Swift Property | CodingKey | Description |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `analysis_id` | Integer | No (in 200 OK) | `AnalysisResultResponse` | `analysisId: Int?` | `analysis_id` | Autoincrement ID in PostgreSQL `analyses` table |
-| `card` | Object | No | `AnalysisResultResponse` | `card: AnalysisSummaryCard` | `card` | Clinical summary card container |
+| `card` | Object | No | `AnalysisResultResponse` | `card: AnalysisSummaryCard` | `card` | Summary card container |
 | `card.user_text` | String | Yes | `AnalysisSummaryCard` | `userText: String?` | `user_text` | User's query/symptom text |
 | `card.ocr_text` | String | Yes | `AnalysisSummaryCard` | `ocrText: String?` | `ocr_text` | Joined OCR text (empty string if no image) |
-| `card.llm_output` | String | Yes | `AnalysisSummaryCard` | `llmOutput: String?` | `llm_output` | Complete Markdown clinical assessment |
+| `card.llm_output` | String | Yes | `AnalysisSummaryCard` | `llmOutput: String?` | `llm_output` | AI-generated Markdown analysis |
 | `card.retrieved` | Object | Yes | `AnalysisSummaryCard` | `retrieved: RetrievedEntities?` | `retrieved` | Multi-channel retrieval candidates container |
 | `card.retrieved.diseases` | Array | Yes | `RetrievedEntities` | `diseases: [RetrievedItem]?` | `diseases` | Ranked disease candidates from symptom query |
 | `card.retrieved.drugs` | Array | Yes | `RetrievedEntities` | `drugs: [RetrievedItem]?` | `drugs` | Ranked drug candidates from symptom query |
@@ -270,20 +348,20 @@ public struct AnalysisResultResponse: Codable, Equatable {
 | `card.retrieved.graph_drugs` | Array | Yes | `RetrievedEntities` | `graphDrugs: [RetrievedItem]?` | `graph_drugs` | Neo4j drug interaction candidates (if enabled) |
 | `card.retrieved.*[i].key` | String | No | `RetrievedItem` | `key: String` | `key` | Chunk or entity identifier |
 | `card.retrieved.*[i].score` | Float | No | `RetrievedItem` | `score: Double` | `score` | Cross-encoder similarity score |
-| `card.retrieved.*[i].preview` | Object | Yes | `RetrievedItem` | `preview: [String: String]?`| `preview` | Heterogeneous dictionary (`String` or `[String]`) |
+| `card.retrieved.*[i].preview` | Object | Yes | `RetrievedItem` | `preview: [String: PreviewValue]?`| `preview` | Heterogeneous dictionary (`String` or `[String]`) |
 | `meta` | Object | Yes | `AnalysisResultResponse` | `meta: AnalysisMetadata?` | `meta` | Pipeline metadata container |
 | `meta.ocr_status` | String | No | `AnalysisMetadata` | `ocrStatus: String?` | `ocr_status` | Strict enum: `"SUCCESS"`, `"EMPTY"`, `"FAILED"`, `"SKIPPED"` |
 | `meta.ocr_error_type` | String | Yes | `AnalysisMetadata` | `ocrErrorType: String?` | `ocr_error_type` | Exception class name if OCR threw error |
-| `meta.mismatch` | String | Yes (always null) | `AnalysisMetadata` | `mismatch: String?` | `mismatch` | Reserved for clinical mismatch verification |
+| `meta.mismatch` | String | Yes (always null) | `AnalysisMetadata` | `mismatch: String?` | `mismatch` | Reserved for label mismatch verification |
 | `meta.mismatch_details` | String | Yes | `AnalysisMetadata` | `mismatchDetails: String?` | `mismatch_details` | Context note regarding verification status |
 | `meta.fast_path` | Boolean | Yes | `AnalysisMetadata` | `fastPath: Bool?` | `fast_path` | `true` if emergency fast-path engaged |
-| `timings` | Object | Yes | `AnalysisResultResponse` | `timings: [String: Int]?` | `timings` | Milliseconds duration map (integer durations) |
+| `timings` | Object | Yes | `AnalysisResultResponse` | `timings: [String: TimingValue]?` | `timings` | Milliseconds duration map (integers & boolean flags) |
 
 ### 4.5 Clinical Presentation Strategy (Markdown-Driven UI)
 
 > [!IMPORTANT]
 > **No Discrete Clinical JSON Fields:**  
-> The backend does **not** return separate fields for `activeIngredients`, `dosageInstructions`, `contraindications`, etc. Instead, the backend LLM generates a structured, formatted clinical summary within `card.llmOutput` in **Markdown** format (containing headings, bullet points, and warning callouts).
+> The backend does **not** return separate fields for `activeIngredients`, `dosageInstructions`, `contraindications`, etc. Instead, the backend LLM generates a structured, formatted narrative summary within `card.llmOutput` in **Markdown** format (containing headings, bullet points, and warning callouts).
 >
 > The native iOS client must render `card.llmOutput` using SwiftUI's native Markdown rendering support (`Text(LocalizedStringKey(markdown))`) or a dedicated Markdown parser component within an OLED-styled container card, rather than attempting to bind to nonexistent discrete JSON keys.
 
@@ -305,8 +383,8 @@ Following the OLED Monochromatic Design System (Phase 2):
    - Dual actions: Secondary button *"Retake"* (`AppButton(style: .secondary)`), Primary button *"Analyze Medicine"* (`AppButton(style: .primary)`).
 3. **Uploading & Processing Screen (`AnalysisProgressView`):**
    - Deterministic upload bar: *"Uploading image... 45%"*.
-   - Processing phase: Monochromatic pulsating HUD: *"Extracting text & analyzing clinical data..."*.
-   - Stage awareness: Displays current step (`"Running OCR extraction..."`, `"Searching medical indices..."`, `"Synthesizing clinical guidance..."`).
+   - Processing phase: Monochromatic pulsating HUD: *"Extracting text & analyzing medicine information..."*.
+   - Stage awareness: Displays current step (`"Running OCR extraction..."`, `"Searching medical indices..."`, `"Synthesizing health guidance..."`).
    - Latency Profile:
      - **Directly Measured Generation (M4 CPU):** p50 = 22.6s, p95 = 42.9s, max = 51.4s (at 8.3–11.1 tok/sec).
      - **Directly Measured Emergency Fast-Path:** <500ms end-to-end (guardrail decision 0.01ms).
@@ -314,7 +392,7 @@ Following the OLED Monochromatic Design System (Phase 2):
      - **Client Timeout Ceiling:** **120.0 seconds** (`APIEndpoint.analyze.timeoutInterval = 120.0`), providing a 2x failure boundary over peak duration under concurrency.
 4. **Analysis Result Screen (`AnalysisResultView`):**
    - Top Header: Analysis Summary title, formatted timestamp.
-   - Status Badge: Monochromatic badge indicating OCR status rather than verified pharmacology:
+   - Status Badge: Monochromatic badge indicating OCR label status:
      - `[● Label Text Extracted]` when `meta.ocrStatus == "SUCCESS"`.
      - `[▲ Text Detection Low / Absent]` when `meta.ocrStatus == "EMPTY"`.
      - `[⚠️ OCR Processing Failed]` when `meta.ocrStatus == "FAILED"`.
@@ -322,7 +400,7 @@ Following the OLED Monochromatic Design System (Phase 2):
      - `[⚡ Emergency Fast-Path]` when `meta.fastPath == true`.
      *(Note: `meta.mismatch` is null; the backend pipeline does not perform automated clinical mismatch verification.)*
    - Main Content: Expandable OLED Card (`AppCard`) rendering `card.llmOutput` as formatted Markdown (sections, therapeutic uses, dosage, and warnings).
-   - Extracted OCR Text Drawer: Optional collapsible card displaying raw `card.ocrText` for clinical transparency.
+   - Extracted OCR Text Drawer: Optional collapsible card displaying raw `card.ocrText` for transparency.
    - Reference Sources Drawer: Collapsible card listing retrieved candidates from `card.retrieved`.
    - Mandatory Medical Disclaimer footer permanently rendered at bottom.
 5. **Error & Recovery States:**
@@ -345,8 +423,13 @@ Phase 7 implementation will follow strict Conventional Commits in logical order:
 | **P7-03** | `feat(ios)` | `feat(ios): add multipart image compression and analysis API endpoint` | Image optimization & `POST /api/analyze` |
 | **P7-04** | `feat(ios)` | `feat(ios): implement AnalysisViewModel with upload progress and state machine` | State management & networking binding |
 | **P7-05** | `feat(ios)` | `feat(ios): build capture viewfinder, image preview, and results UI screens` | Monochromatic OLED SwiftUI views |
-| **P7-06** | `test(ios)` | `test(ios): add unit tests for image compression, API models, and view model` | Comprehensive XCTest suite |
+| **P7-06** | `test(ios)` | `test(ios): add unit tests for image compression, API models, and view model` | Comprehensive XCTest suite (see below) |
 | **P7-07** | `docs(spec)`| `docs(spec): document Phase 7 image capture architecture and verification` | Spec updates and checklist completion |
+
+### Explicit Test Requirements for Step P7-06:
+The existing 13 passing tests in `NetworkingTests.swift` validated single string mocks. Step **P7-06** must add two mandatory XCTest cases:
+1. **`testAnalysisResultResponseDecoding_withArraySymptoms`:** Validates decoding of a response fixture where `card.retrieved.diseases[0].preview.symptoms` is `[String]`.
+2. **`testAnalysisResultResponseDecoding_withOcrFailedTimingFlag`:** Validates decoding of an error/fallback response fixture where `timings["ocr_failed"]` is `true`.
 
 ---
 
@@ -357,7 +440,9 @@ Phase 7 implementation will follow strict Conventional Commits in logical order:
 - [x] Multipart form fields reconciled: `text`, `image`, `audio` (removed `symptoms`, `mode`, `language`).
 - [x] Response DTO aligned with `AnalysisResultResponse` / `AnalysisSummaryCard` / `RetrievedEntities` / `RetrievedItem` / `AnalysisMetadata`.
 - [x] Field-by-field mapping table complete with types, nullability, and CodingKeys.
-- [x] Type safety for `preview` (`String` vs `[String]`) and `timings` (`Int` durations, boolean `"ocr_failed"`) fully documented.
+- [x] Type safety for `preview` (`PreviewValue`) and `timings` (`TimingValue`) fully specified.
+- [x] Explicit Phase 7 XCTest requirements for heterogeneous previews and boolean timing flags added.
+- [x] Clinical wording corrected: claims of "verified clinical insights" replaced with "AI-generated health information and medicine-label analysis".
 - [x] `meta.ocr_status` values verified as strictly uppercase: `"SUCCESS"`, `"EMPTY"`, `"FAILED"`, `"SKIPPED"`.
 - [x] Audio validation constraints verified: `.wav`, `.mp3`, `.webm`, `.ogg`, `.m4a`, 25MB max, 4 bytes min, 5 clips max.
 - [x] Latency evidence categorized into directly measured benchmarks vs operational estimates; 120.0s client timeout documented as protective ceiling.
