@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0733082CCDE24A029FC71C19 /* CameraServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2C7D5E7639F403781607006 /* CameraServiceTests.swift */; };
+		11DE35070FE44F22BC8F3FD8 /* CameraPreviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD1FAA6DC8A7486C91A29656 /* CameraPreviewView.swift */; };
+		0BEAE78356854230A530AC56 /* CameraService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 075B3E7E334A467FBCE0D63C /* CameraService.swift */; };
 		0054510F130D99CBD8BF7C4F /* NetworkingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE38039A0FA23F7DB9B3407E /* NetworkingTests.swift */; };
 		0D091FBDFE228208D1A483F7 /* ServerConnectionUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C966DC5E661BD8AB8E5A2CE /* ServerConnectionUITests.swift */; };
 		0FF88387BEBDFE869315A5EF /* AppSpacing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5437A8196EBDF0AD1B129F72 /* AppSpacing.swift */; };
@@ -95,6 +98,9 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		C2C7D5E7639F403781607006 /* CameraServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraServiceTests.swift; sourceTree = "<group>"; };
+		AD1FAA6DC8A7486C91A29656 /* CameraPreviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraPreviewView.swift; sourceTree = "<group>"; };
+		075B3E7E334A467FBCE0D63C /* CameraService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraService.swift; sourceTree = "<group>"; };
 		0C966DC5E661BD8AB8E5A2CE /* ServerConnectionUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerConnectionUITests.swift; sourceTree = "<group>"; };
 		0D3CB506507DF3E482B4D45C /* .gitkeep */ = {isa = PBXFileReference; path = .gitkeep; sourceTree = "<group>"; };
 		0F0C36049ED479C23345A93C /* ConnectionFailureRecoveryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionFailureRecoveryView.swift; sourceTree = "<group>"; };
@@ -240,6 +246,7 @@
 		4AB088B27E103D159366ECC0 /* MediScanAITests */ = {
 			isa = PBXGroup;
 			children = (
+				C2C7D5E7639F403781607006 /* CameraServiceTests.swift */,
 				B8BE6CE7816591931F96DBD2 /* AuthenticationTests.swift */,
 				FF324540F10DEA4FDB783DF1 /* DesignSystemTests.swift */,
 				CE8929181345AB473C3C5A61 /* HomeNavigationTests.swift */,
@@ -579,6 +586,8 @@
 		FBEE87F0342031BEC6A5BE45 /* Media */ = {
 			isa = PBXGroup;
 			children = (
+				AD1FAA6DC8A7486C91A29656 /* CameraPreviewView.swift */,
+				075B3E7E334A467FBCE0D63C /* CameraService.swift */,
 				D05ADF0A2D63BA67D0F25146 /* .gitkeep */,
 			);
 			path = Media;
@@ -701,6 +710,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				11DE35070FE44F22BC8F3FD8 /* CameraPreviewView.swift in Sources */,
+				0BEAE78356854230A530AC56 /* CameraService.swift in Sources */,
 				342019AE0EAFD9817FA5DBF1 /* APIEndpoint.swift in Sources */,
 				AF753487FE6F3F336F65D112 /* APIEnvironment.swift in Sources */,
 				F5D0464998E5F8F38E5064ED /* APIError.swift in Sources */,
@@ -763,6 +774,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				0733082CCDE24A029FC71C19 /* CameraServiceTests.swift in Sources */,
 				D775099ACE44B5928D024A9A /* AuthenticationTests.swift in Sources */,
 				3667A1520B91F7184CE408D4 /* DesignSystemTests.swift in Sources */,
 				1DC27D2236D8A8F0C4225C82 /* HomeNavigationTests.swift in Sources */,
