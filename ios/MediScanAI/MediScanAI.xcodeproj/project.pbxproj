@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		9AB7060FEEC94FBCAF82EF6B /* VisionOCRServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68DE102E6B5041D2A00D4C18 /* VisionOCRServiceTests.swift */; };
+		05EC2D72902A409CAFFEDA96 /* VisionOCRService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B15F976DB8F47B3A801D9FD /* VisionOCRService.swift */; };
 		0AF3B5DE6B84471D86DD1DB2 /* ImageProcessorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5850855823A54B6B80F5C89F /* ImageProcessorTests.swift */; };
 		FA862707259240F7BE56B60B /* ImageProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6FB7DF932C44BB08169AA78 /* ImageProcessor.swift */; };
 		0733082CCDE24A029FC71C19 /* CameraServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2C7D5E7639F403781607006 /* CameraServiceTests.swift */; };
@@ -100,6 +102,8 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		68DE102E6B5041D2A00D4C18 /* VisionOCRServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionOCRServiceTests.swift; sourceTree = "<group>"; };
+		4B15F976DB8F47B3A801D9FD /* VisionOCRService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionOCRService.swift; sourceTree = "<group>"; };
 		5850855823A54B6B80F5C89F /* ImageProcessorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageProcessorTests.swift; sourceTree = "<group>"; };
 		A6FB7DF932C44BB08169AA78 /* ImageProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageProcessor.swift; sourceTree = "<group>"; };
 		C2C7D5E7639F403781607006 /* CameraServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraServiceTests.swift; sourceTree = "<group>"; };
@@ -250,6 +254,7 @@
 		4AB088B27E103D159366ECC0 /* MediScanAITests */ = {
 			isa = PBXGroup;
 			children = (
+				68DE102E6B5041D2A00D4C18 /* VisionOCRServiceTests.swift */,
 				5850855823A54B6B80F5C89F /* ImageProcessorTests.swift */,
 				C2C7D5E7639F403781607006 /* CameraServiceTests.swift */,
 				B8BE6CE7816591931F96DBD2 /* AuthenticationTests.swift */,
@@ -591,6 +596,7 @@
 		FBEE87F0342031BEC6A5BE45 /* Media */ = {
 			isa = PBXGroup;
 			children = (
+				4B15F976DB8F47B3A801D9FD /* VisionOCRService.swift */,
 				A6FB7DF932C44BB08169AA78 /* ImageProcessor.swift */,
 				AD1FAA6DC8A7486C91A29656 /* CameraPreviewView.swift */,
 				075B3E7E334A467FBCE0D63C /* CameraService.swift */,
@@ -716,6 +722,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				05EC2D72902A409CAFFEDA96 /* VisionOCRService.swift in Sources */,
 				FA862707259240F7BE56B60B /* ImageProcessor.swift in Sources */,
 				11DE35070FE44F22BC8F3FD8 /* CameraPreviewView.swift in Sources */,
 				0BEAE78356854230A530AC56 /* CameraService.swift in Sources */,
@@ -781,6 +788,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				9AB7060FEEC94FBCAF82EF6B /* VisionOCRServiceTests.swift in Sources */,
 				0AF3B5DE6B84471D86DD1DB2 /* ImageProcessorTests.swift in Sources */,
 				0733082CCDE24A029FC71C19 /* CameraServiceTests.swift in Sources */,
 				D775099ACE44B5928D024A9A /* AuthenticationTests.swift in Sources */,
