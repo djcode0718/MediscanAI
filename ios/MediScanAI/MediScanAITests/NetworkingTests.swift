@@ -352,12 +352,114 @@ final class NetworkingTests: XCTestCase {
         let analysis = try decoder.decode(AnalysisResultResponse.self, from: json)
 
         XCTAssertEqual(analysis.analysisId, 42)
-        XCTAssertEqual(analysis.timings?["whisper_ms"], 140)
+        XCTAssertEqual(analysis.timings?["whisper_ms"], .integer(140))
+        XCTAssertEqual(analysis.timings?["whisper_ms"]?.intValue, 140)
         XCTAssertEqual(analysis.meta?.ocrStatus, "SUCCESS")
         XCTAssertEqual(analysis.card.ocrText, "PARACETAMOL 500MG TABLETS")
         XCTAssertEqual(analysis.card.retrieved?.diseases?.count, 1)
         XCTAssertEqual(analysis.card.retrieved?.diseases?.first?.key, "D001")
+        XCTAssertEqual(analysis.card.retrieved?.diseases?.first?.preview?["symptoms"], .string("Bilateral mild to moderate ache"))
         XCTAssertEqual(analysis.card.retrieved?.drugs?.count, 1)
+    }
+
+    func testAnalysisResultResponseDecoding_withArraySymptoms() throws {
+        let json = """
+        {
+            "analysis_id": 43,
+            "timings": {
+                "ocr_total_ms": 250,
+                "total_duration_ms": 1200
+            },
+            "meta": {
+                "mismatch": null,
+                "mismatch_details": "Normal packaging",
+                "ocr_status": "SUCCESS",
+                "fast_path": false
+            },
+            "card": {
+                "user_text": "Fever and chills",
+                "ocr_text": "AMOXICILLIN 500MG",
+                "llm_output": "AI-generated health information: Amoxicillin antibiotic assessment.",
+                "retrieved": {
+                    "diseases": [
+                        {
+                            "key": "D100",
+                            "score": 0.91,
+                            "preview": {
+                                "disease": "Bacterial Infection",
+                                "symptoms": ["Fever", "Chills", "Fatigue"]
+                            }
+                        }
+                    ],
+                    "drugs": [],
+                    "drug_dict": [],
+                    "drugs_from_ocr": [
+                        {
+                            "key": "DRUG-02",
+                            "score": 0.98,
+                            "preview": {"generic_name": "Amoxicillin"}
+                        }
+                    ],
+                    "graph_diseases": [],
+                    "graph_drugs": []
+                }
+            }
+        }
+        """.data(using: .utf8)!
+
+        let decoder = NetworkClient.makeDefaultDecoder()
+        let analysis = try decoder.decode(AnalysisResultResponse.self, from: json)
+
+        XCTAssertEqual(analysis.analysisId, 43)
+        let diseasePreview = analysis.card.retrieved?.diseases?.first?.preview
+        XCTAssertEqual(diseasePreview?["disease"], .string("Bacterial Infection"))
+        XCTAssertEqual(
+            diseasePreview?["symptoms"],
+            .stringArray(["Fever", "Chills", "Fatigue"])
+        )
+        XCTAssertEqual(diseasePreview?["symptoms"]?.stringArrayValue, ["Fever", "Chills", "Fatigue"])
+        XCTAssertEqual(analysis.card.retrieved?.drugsFromOcr?.count, 1)
+        XCTAssertEqual(analysis.card.retrieved?.drugsFromOcr?.first?.key, "DRUG-02")
+    }
+
+    func testAnalysisResultResponseDecoding_withOcrFailedTimingFlag() throws {
+        let json = """
+        {
+            "analysis_id": 44,
+            "timings": {
+                "ocr_failed": true,
+                "total_duration_ms": 950
+            },
+            "meta": {
+                "mismatch": null,
+                "mismatch_details": "OCR engine timeout",
+                "ocr_status": "FAILED",
+                "ocr_error_type": "ENGINE_ERROR",
+                "fast_path": false
+            },
+            "card": {
+                "user_text": "Severe cough",
+                "ocr_text": "",
+                "llm_output": "AI-generated health information: Symptom triage provided without label extraction.",
+                "retrieved": {
+                    "diseases": [],
+                    "drugs": [],
+                    "drug_dict": []
+                }
+            }
+        }
+        """.data(using: .utf8)!
+
+        let decoder = NetworkClient.makeDefaultDecoder()
+        let analysis = try decoder.decode(AnalysisResultResponse.self, from: json)
+
+        XCTAssertEqual(analysis.analysisId, 44)
+        XCTAssertEqual(analysis.meta?.ocrStatus, "FAILED")
+        XCTAssertEqual(analysis.meta?.ocrErrorType, "ENGINE_ERROR")
+        XCTAssertEqual(analysis.timings?["ocr_failed"], .boolean(true))
+        XCTAssertEqual(analysis.timings?["ocr_failed"]?.boolValue, true)
+        XCTAssertEqual(analysis.timings?["total_duration_ms"], .integer(950))
+        XCTAssertEqual(analysis.timings?["total_duration_ms"]?.intValue, 950)
     }
 
     // MARK: - 7. Multipart Form-Data Encoder Tests (NET-04)

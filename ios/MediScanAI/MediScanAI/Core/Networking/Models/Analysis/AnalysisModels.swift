@@ -1,13 +1,101 @@
 import Foundation
 
+// MARK: - Heterogeneous Preview Value
+
+public enum PreviewValue: Codable, Equatable {
+    case string(String)
+    case stringArray([String])
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let string = try? container.decode(String.self) {
+            self = .string(string)
+        } else if let array = try? container.decode([String].self) {
+            self = .stringArray(array)
+        } else {
+            throw DecodingError.typeMismatch(
+                PreviewValue.self,
+                DecodingError.Context(
+                    codingPath: decoder.codingPath,
+                    debugDescription: "Expected String or [String] for PreviewValue"
+                )
+            )
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .string(let s):
+            try container.encode(s)
+        case .stringArray(let arr):
+            try container.encode(arr)
+        }
+    }
+
+    public var stringValue: String? {
+        if case .string(let s) = self { return s }
+        return nil
+    }
+
+    public var stringArrayValue: [String]? {
+        if case .stringArray(let arr) = self { return arr }
+        return nil
+    }
+}
+
+// MARK: - Heterogeneous Timing Value
+
+public enum TimingValue: Codable, Equatable {
+    case integer(Int)
+    case boolean(Bool)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let intVal = try? container.decode(Int.self) {
+            self = .integer(intVal)
+        } else if let boolVal = try? container.decode(Bool.self) {
+            self = .boolean(boolVal)
+        } else {
+            throw DecodingError.typeMismatch(
+                TimingValue.self,
+                DecodingError.Context(
+                    codingPath: decoder.codingPath,
+                    debugDescription: "Expected Int or Bool for TimingValue"
+                )
+            )
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .integer(let i):
+            try container.encode(i)
+        case .boolean(let b):
+            try container.encode(b)
+        }
+    }
+
+    public var intValue: Int? {
+        if case .integer(let i) = self { return i }
+        return nil
+    }
+
+    public var boolValue: Bool? {
+        if case .boolean(let b) = self { return b }
+        return nil
+    }
+}
+
 // MARK: - Retrieved Entity Item
 
 public struct RetrievedItem: Codable, Equatable {
     public let key: String
     public let score: Double
-    public let preview: [String: String]?
+    public let preview: [String: PreviewValue]?
 
-    public init(key: String, score: Double, preview: [String: String]? = nil) {
+    public init(key: String, score: Double, preview: [String: PreviewValue]? = nil) {
         self.key = key
         self.score = score
         self.preview = preview
@@ -20,21 +108,33 @@ public struct RetrievedEntities: Codable, Equatable {
     public let diseases: [RetrievedItem]?
     public let drugs: [RetrievedItem]?
     public let drugDict: [RetrievedItem]?
+    public let drugsFromOcr: [RetrievedItem]?
+    public let graphDiseases: [RetrievedItem]?
+    public let graphDrugs: [RetrievedItem]?
 
     public init(
         diseases: [RetrievedItem]? = nil,
         drugs: [RetrievedItem]? = nil,
-        drugDict: [RetrievedItem]? = nil
+        drugDict: [RetrievedItem]? = nil,
+        drugsFromOcr: [RetrievedItem]? = nil,
+        graphDiseases: [RetrievedItem]? = nil,
+        graphDrugs: [RetrievedItem]? = nil
     ) {
         self.diseases = diseases
         self.drugs = drugs
         self.drugDict = drugDict
+        self.drugsFromOcr = drugsFromOcr
+        self.graphDiseases = graphDiseases
+        self.graphDrugs = graphDrugs
     }
 
     private enum CodingKeys: String, CodingKey {
         case diseases
         case drugs
         case drugDict = "drug_dict"
+        case drugsFromOcr = "drugs_from_ocr"
+        case graphDiseases = "graph_diseases"
+        case graphDrugs = "graph_drugs"
     }
 }
 
@@ -104,13 +204,13 @@ public struct AnalysisResultResponse: Codable, Equatable {
     public let card: AnalysisSummaryCard
     public let meta: AnalysisMetadata?
     public let analysisId: Int?
-    public let timings: [String: Int]?
+    public let timings: [String: TimingValue]?
 
     public init(
         card: AnalysisSummaryCard,
         meta: AnalysisMetadata? = nil,
         analysisId: Int? = nil,
-        timings: [String: Int]? = nil
+        timings: [String: TimingValue]? = nil
     ) {
         self.card = card
         self.meta = meta
