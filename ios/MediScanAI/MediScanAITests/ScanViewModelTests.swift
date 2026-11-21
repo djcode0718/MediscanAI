@@ -232,4 +232,164 @@ final class ScanViewModelTests: XCTestCase {
         vm.toggleTorch()
         XCTAssertFalse(vm.isTorchOn)
     }
+
+    // MARK: - OCR Engine Toggle & Preference Persistence Tests
+
+    func testOCREngineManagerUserDefaultsPersistence() {
+        let defaults = UserDefaults.standard
+        let originalValue = defaults.string(forKey: OCREngineManager.userDefaultsKey)
+
+        defer {
+            if let orig = originalValue {
+                defaults.set(orig, forKey: OCREngineManager.userDefaultsKey)
+            } else {
+                defaults.removeObject(forKey: OCREngineManager.userDefaultsKey)
+            }
+        }
+
+        // Test Default
+        defaults.removeObject(forKey: OCREngineManager.userDefaultsKey)
+        XCTAssertEqual(OCREngineManager.shared.selectedEngine, .appleVision)
+
+        // Set to PaddleOCR
+        OCREngineManager.shared.selectedEngine = .paddleOCR
+        XCTAssertEqual(defaults.string(forKey: OCREngineManager.userDefaultsKey), "paddleocr")
+        XCTAssertEqual(OCREngineManager.shared.selectedEngine, .paddleOCR)
+
+        // Set back to Apple Vision
+        OCREngineManager.shared.selectedEngine = .appleVision
+        XCTAssertEqual(defaults.string(forKey: OCREngineManager.userDefaultsKey), "apple_vision")
+        XCTAssertEqual(OCREngineManager.shared.selectedEngine, .appleVision)
+    }
+
+    @MainActor
+    func testExtractTextSkipsVisionWhenPaddleOCRSelected() async {
+        let originalValue = UserDefaults.standard.string(forKey: OCREngineManager.userDefaultsKey)
+        defer {
+            if let orig = originalValue {
+                UserDefaults.standard.set(orig, forKey: OCREngineManager.userDefaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: OCREngineManager.userDefaultsKey)
+            }
+        }
+
+        OCREngineManager.shared.selectedEngine = .paddleOCR
+
+        let mockCamera = MockCameraService()
+        let mockOCR = MockVisionOCRService()
+        let mockTransport = MockNetworkTransport()
+        let networkClient = NetworkClient(transport: mockTransport)
+
+        let vm = ScanViewModel(
+            cameraService: mockCamera,
+            ocrService: mockOCR,
+            networkClient: networkClient
+        )
+
+        let testImage = makeTestImage()
+        await vm.extractText(from: testImage)
+
+        // Verify Apple Vision was skipped
+        XCTAssertEqual(vm.extractedText, "")
+        XCTAssertNil(vm.ocrDurationMs)
+        XCTAssertEqual(vm.ocrConfidence, 0.0)
+        XCTAssertEqual(vm.currentStep, .review)
+    }
+
+    @MainActor
+    func testSubmitAnalysisPayloadWithPaddleOCREngine() async throws {
+        let originalValue = UserDefaults.standard.string(forKey: OCREngineManager.userDefaultsKey)
+        defer {
+            if let orig = originalValue {
+                UserDefaults.standard.set(orig, forKey: OCREngineManager.userDefaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: OCREngineManager.userDefaultsKey)
+            }
+        }
+
+        OCREngineManager.shared.selectedEngine = .paddleOCR
+
+        let testImage = makeTestImage()
+        let mockCamera = MockCameraService(simulatedImage: testImage)
+        let mockOCR = MockVisionOCRService()
+        let expectedResponse = makeSuccessResponse()
+
+        var capturedRequest: URLRequest?
+
+        let mockTransport = MockNetworkTransport()
+        mockTransport.handler = { request in
+            capturedRequest = request
+            let encoder = JSONEncoder()
+            let data = try! encoder.encode(expectedResponse)
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (data, response)
+        }
+        let authProvider = InMemoryAuthorizationHeaderProvider()
+        authProvider.setToken("mock-test-bearer-token")
+        let networkClient = NetworkClient(transport: mockTransport, authProvider: authProvider)
+
+        let vm = ScanViewModel(
+            cameraService: mockCamera,
+            ocrService: mockOCR,
+            networkClient: networkClient
+        )
+
+        await vm.capturePhoto()
+        await vm.submitAnalysis()
+
+        XCTAssertNotNil(capturedRequest)
+        if let body = capturedRequest?.httpBody, let bodyString = String(data: body, encoding: .utf8) {
+            XCTAssertTrue(bodyString.contains("name=\"ocr_engine\"\r\n\r\npaddleocr"))
+            XCTAssertFalse(bodyString.contains("name=\"client_ocr_text\""))
+        }
+    }
+
+    @MainActor
+    func testSubmitAnalysisPayloadWithAppleVisionEngine() async throws {
+        let originalValue = UserDefaults.standard.string(forKey: OCREngineManager.userDefaultsKey)
+        defer {
+            if let orig = originalValue {
+                UserDefaults.standard.set(orig, forKey: OCREngineManager.userDefaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: OCREngineManager.userDefaultsKey)
+            }
+        }
+
+        OCREngineManager.shared.selectedEngine = .appleVision
+
+        let testImage = makeTestImage()
+        let mockCamera = MockCameraService(simulatedImage: testImage)
+        let mockOCR = MockVisionOCRService()
+        let expectedResponse = makeSuccessResponse()
+
+        var capturedRequest: URLRequest?
+
+        let mockTransport = MockNetworkTransport()
+        mockTransport.handler = { request in
+            capturedRequest = request
+            let encoder = JSONEncoder()
+            let data = try! encoder.encode(expectedResponse)
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (data, response)
+        }
+        let authProvider = InMemoryAuthorizationHeaderProvider()
+        authProvider.setToken("mock-test-bearer-token")
+        let networkClient = NetworkClient(transport: mockTransport, authProvider: authProvider)
+
+        let vm = ScanViewModel(
+            cameraService: mockCamera,
+            ocrService: mockOCR,
+            networkClient: networkClient
+        )
+
+        await vm.capturePhoto()
+        await vm.submitAnalysis()
+
+        XCTAssertNotNil(capturedRequest)
+        if let body = capturedRequest?.httpBody, let bodyString = String(data: body, encoding: .utf8) {
+            XCTAssertTrue(bodyString.contains("name=\"ocr_engine\"\r\n\r\napple_vision"))
+            XCTAssertTrue(bodyString.contains("name=\"client_ocr_text\""))
+            XCTAssertTrue(bodyString.contains("name=\"ocr_duration_ms\""))
+        }
+    }
 }

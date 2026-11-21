@@ -155,7 +155,7 @@ public struct AnalysisReportExporter {
         lines.append("--------------------------------------------------------------------------------")
         let diag = card.ocrDiagnostics ?? structured?.ocrDiagnostics
         let engineName = diag?.engine == "paddleocr" ? "PaddleOCR (Backend Server)" : "Apple Vision (On-device)"
-        let engineLoc = diag?.location == "backend_server" ? "Backend Server (CPU)" : "Client Device (Apple Neural Engine)"
+        let engineLoc = diag?.location == "backend_server" ? "Backend Server (CPU)" : "Client Device (Framework-managed on-device inference)"
         lines.append("OCR Engine:        \(engineName)")
         lines.append("Execution Realm:   \(engineLoc)")
         if let duration = diag?.durationMs {
@@ -256,19 +256,23 @@ public struct AnalysisReportExporter {
             lines.append("")
             lines.append("Timing Breakdown:")
             if let total = timingDict["total_duration_ms"]?.intValue {
-                lines.append("  • Total Request:     \(total) ms")
+                lines.append("  • Server Request Total:  \(total) ms")
             }
-            if let ocrTime = timingDict["ocr_total_ms"]?.intValue {
-                lines.append("  • OCR Inference:     \(ocrTime) ms")
+            if let clientOcr = timingDict["client_ocr_ms"]?.intValue, clientOcr > 0 {
+                lines.append("  • Client On-Device OCR:  \(clientOcr) ms (prior to server request)")
+            } else if let backendOcr = timingDict["backend_ocr_ms"]?.intValue, backendOcr > 0 {
+                lines.append("  • Server Backend OCR:    \(backendOcr) ms")
+            } else if let ocrTime = timingDict["ocr_total_ms"]?.intValue {
+                lines.append("  • OCR Duration:          \(ocrTime) ms")
             }
-            if let ragTime = timingDict["rag_pipeline_ms"]?.intValue {
-                lines.append("  • RAG Core Pipeline: \(ragTime) ms")
+            if let retTime = (timingDict["retrieval_total_ms"] ?? timingDict["rag_pipeline_ms"])?.intValue {
+                lines.append("  • Retrieval Phase:       \(retTime) ms")
             }
-            if let llmTime = timingDict["llm_total_ms"]?.intValue {
-                lines.append("  • LLM Generation:    \(llmTime) ms")
+            if let llmTime = (timingDict["llm_generation_ms"] ?? timingDict["llm_total_ms"])?.intValue {
+                lines.append("  • LLM Generation:        \(llmTime) ms")
             }
             if let dbTime = timingDict["db_persistence_ms"]?.intValue {
-                lines.append("  • DB Persistence:    \(dbTime) ms")
+                lines.append("  • DB Persistence:        \(dbTime) ms")
             }
         }
         lines.append("")

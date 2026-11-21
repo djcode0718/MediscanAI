@@ -448,8 +448,12 @@ async def analyze(
         pipeline_inner = result.pop("pipeline_timings", {})
         stage_timings.update(pipeline_inner)
 
-        if ocr_engine == "apple_vision" and ocr_duration_ms is not None:
-            stage_timings["ocr_total_ms"] = ocr_duration_ms
+        if ocr_engine == "apple_vision":
+            stage_timings["client_ocr_ms"] = ocr_duration_ms or 0
+            stage_timings["ocr_total_ms"] = ocr_duration_ms or 0
+        else:
+            stage_timings["client_ocr_ms"] = 0
+            stage_timings["backend_ocr_ms"] = stage_timings.get("ocr_total_ms", 0)
 
         # Non-confusing, non-overlapping telemetry breakdown
         retrieval_ms = (
@@ -492,6 +496,7 @@ async def analyze(
         }
         if "card" in result:
             result["card"]["ocr_diagnostics"] = ocr_diagnostics
+            result["card"]["timings"] = stage_timings
             if "structured_report" in result["card"] and result["card"]["structured_report"]:
                 result["card"]["structured_report"]["ocr_diagnostics"] = ocr_diagnostics
 

@@ -20,7 +20,7 @@ public enum OCREngine: String, CaseIterable, Identifiable, Codable {
     public var locationLabel: String {
         switch self {
         case .appleVision:
-            return "On-device (Apple Neural Engine)"
+            return "On-device (Framework-managed inference)"
         case .paddleOCR:
             return "Backend Server (CPU)"
         }
@@ -29,7 +29,7 @@ public enum OCREngine: String, CaseIterable, Identifiable, Codable {
     public var fullDescription: String {
         switch self {
         case .appleVision:
-            return "Apple Vision executes on-device via Apple Neural Engine (~1.1s). Delivers 29% lower error rate and preserves brand names without sending raw image bytes for OCR inference."
+            return "Apple Vision executes on-device via framework-managed inference (~1.1s). Delivers lower error rate and preserves brand names without sending raw image bytes for OCR inference."
         case .paddleOCR:
             return "PaddleOCR executes on the MediScanAI backend server via CPU (~14.3s with downscaled 1024px buffer safeguard)."
         }

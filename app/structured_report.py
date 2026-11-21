@@ -13,14 +13,14 @@ MEDICINE_KNOWLEDGE_BASE = {
         ],
         "verified_indications": [
             {
-                "indication": "Rheumatoid arthritis (moderate to severe active disease in adult patients with inadequate response to methotrexate)",
-                "source_name": "Indian Pharmacopoeia (IP) Formulation Monograph",
-                "jurisdiction": "India (CDSCO / IP)",
-                "supporting_passage": "Tofacitinib Tablets IP 5 mg are indicated for the treatment of adult patients with moderately to severely active rheumatoid arthritis who have had an inadequate response to one or more disease-modifying antirheumatic drugs (DMARDs)."
+                "indication": "Rheumatoid arthritis (moderate to severe active disease in adult patients with inadequate response or intolerance to methotrexate or DMARDs)",
+                "source_name": "CDSCO Approved Prescribing Information & Package Insert",
+                "jurisdiction": "India (CDSCO / DCGI)",
+                "supporting_passage": "Tofacitinib 5 mg tablets are approved in India for adult patients with moderately to severely active rheumatoid arthritis who have had an inadequate response or intolerance to methotrexate or other DMARDs."
             },
             {
-                "indication": "Psoriatic arthritis (active disease in adult patients with inadequate response to methotrexate or DMARDs)",
-                "source_name": "US FDA Prescribing Information — XELJANZ (tofacitinib)",
+                "indication": "Psoriatic arthritis (active disease in adult patients with inadequate response or intolerance to methotrexate or DMARDs)",
+                "source_name": "US FDA Prescribing Information — XELJANZ (tofacitinib tablets)",
                 "jurisdiction": "United States (US FDA)",
                 "supporting_passage": "XELJANZ is a Janus kinase (JAK) inhibitor indicated for the treatment of adult patients with active psoriatic arthritis who have had an inadequate response or intolerance to methotrexate or other DMARDs."
             }
@@ -35,9 +35,10 @@ MEDICINE_KNOWLEDGE_BASE = {
             "Do not start during active serious infection; avoid live vaccines during therapy."
         ],
         "source_references": [
-            "Indian Pharmacopoeia (IP) — Tofacitinib Tablets Formulation Monograph (Jurisdiction: India)",
-            "US FDA Prescribing Information — XELJANZ / XELJANZ XR (Tofacitinib) (Jurisdiction: United States)",
-            "National Center for Biotechnology Information (NCBI) Bookshelf — Tofacitinib"
+            "CDSCO (Central Drugs Standard Control Organisation) — Tofacitinib Approved Package Insert & Product Information (Jurisdiction: India)",
+            "Indian Pharmacopoeia (IP) 2022 — Tofacitinib Tablets Quality & Analytical Specification Standard (Jurisdiction: India)",
+            "US FDA Prescribing Information — XELJANZ / XELJANZ XR (Tofacitinib) (Jurisdiction: United States (US FDA))",
+            "NCBI Bookshelf / StatPearls — Tofacitinib Clinical Pharmacology & Prescribing Safety"
         ]
     },
     "riboflavin": {
