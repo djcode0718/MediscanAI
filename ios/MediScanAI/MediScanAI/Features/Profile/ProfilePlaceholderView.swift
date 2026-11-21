@@ -7,6 +7,7 @@ public struct ProfilePlaceholderView: View {
     #if DEBUG
     @State private var showDesignSystemSheet: Bool = false
     #endif
+    @State private var selectedOCREngine: OCREngine = OCREngineManager.shared.selectedEngine
 
     public init() {}
 
@@ -99,6 +100,9 @@ public struct ProfilePlaceholderView: View {
                         }
                     }
 
+                    // Settings: OCR Engine Selection Card
+                    ocrEngineSettingsCard
+
                     // Sign Out Action Card
                     AppButton(
                         "Sign Out",
@@ -149,5 +153,68 @@ public struct ProfilePlaceholderView: View {
             DesignSystemPreviewView()
         }
         #endif
+    }
+
+    // MARK: - OCR Engine Settings Card
+
+    private var ocrEngineSettingsCard: some View {
+        AppCard {
+            VStack(alignment: .leading, spacing: AppSpacing.standard) {
+                HStack {
+                    Image(systemName: "text.viewfinder")
+                        .foregroundColor(AppColors.textPrimary)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("OCR Engine")
+                            .font(.appHeadline)
+                            .foregroundColor(AppColors.textPrimary)
+
+                        Text("Select label character recognition pipeline")
+                            .font(.appCaption2)
+                            .foregroundColor(AppColors.textSecondary)
+                    }
+
+                    Spacer()
+                }
+
+                AppDivider()
+
+                Picker("OCR Engine", selection: $selectedOCREngine) {
+                    Text("Apple Vision (On-device)").tag(OCREngine.appleVision)
+                    Text("PaddleOCR (Backend)").tag(OCREngine.paddleOCR)
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: selectedOCREngine) { _, newValue in
+                    OCREngineManager.shared.selectedEngine = newValue
+                }
+                .accessibilityIdentifier("OCREngineSegmentedPicker")
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: AppSpacing.micro) {
+                        Image(systemName: selectedOCREngine == .appleVision ? "bolt.fill" : "server.rack")
+                            .font(.caption)
+                            .foregroundColor(AppColors.textSecondary)
+
+                        Text(selectedOCREngine.locationLabel)
+                            .font(.appCaption1)
+                            .fontWeight(.semibold)
+                            .foregroundColor(AppColors.textPrimary)
+                    }
+
+                    Text(selectedOCREngine.fullDescription)
+                        .font(.appCaption2)
+                        .foregroundColor(AppColors.textSecondary)
+                        .lineSpacing(2)
+                }
+                .padding(AppSpacing.compact)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(AppColors.surfaceSecondary)
+                .clipShape(RoundedRectangle(cornerRadius: AppRadius.small))
+                .overlay(
+                    RoundedRectangle(cornerRadius: AppRadius.small)
+                        .stroke(AppColors.borderSubtle, lineWidth: 1)
+                )
+            }
+        }
     }
 }

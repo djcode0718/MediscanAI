@@ -160,6 +160,64 @@ public struct RetrievedEvidenceItem: Codable, Equatable {
     }
 }
 
+// MARK: - Evidence Grounding & Diagnostics Models
+
+public struct VerifiedIndication: Codable, Equatable {
+    public let indication: String
+    public let sourceName: String
+    public let jurisdiction: String
+    public let supportingPassage: String
+
+    public init(
+        indication: String,
+        sourceName: String,
+        jurisdiction: String,
+        supportingPassage: String
+    ) {
+        self.indication = indication
+        self.sourceName = sourceName
+        self.jurisdiction = jurisdiction
+        self.supportingPassage = supportingPassage
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case indication
+        case sourceName = "source_name"
+        case jurisdiction
+        case supportingPassage = "supporting_passage"
+    }
+}
+
+public struct OCRDiagnostics: Codable, Equatable {
+    public let engine: String?
+    public let location: String?
+    public let durationMs: Int?
+    public let status: String?
+    public let fallbackOccurred: Bool?
+
+    public init(
+        engine: String? = nil,
+        location: String? = nil,
+        durationMs: Int? = nil,
+        status: String? = nil,
+        fallbackOccurred: Bool? = nil
+    ) {
+        self.engine = engine
+        self.location = location
+        self.durationMs = durationMs
+        self.status = status
+        self.fallbackOccurred = fallbackOccurred
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case engine
+        case location
+        case durationMs = "duration_ms"
+        case status
+        case fallbackOccurred = "fallback_occurred"
+    }
+}
+
 // MARK: - Structured Analysis Report
 
 public struct StructuredAnalysisReport: Codable, Equatable {
@@ -171,6 +229,7 @@ public struct StructuredAnalysisReport: Codable, Equatable {
     public let identificationConfidence: String?
     public let identificationEvidence: String?
     public let generalUses: [String]?
+    public let verifiedIndications: [VerifiedIndication]?
     public let mechanismOfAction: String?
     public let safetyWarnings: [String]?
     public let suitabilityState: String?
@@ -180,6 +239,7 @@ public struct StructuredAnalysisReport: Codable, Equatable {
     public let normalizedOcrText: String?
     public let llmProvider: String?
     public let assembledContext: [RetrievedEvidenceItem]?
+    public let ocrDiagnostics: OCRDiagnostics?
 
     public init(
         medicineName: String? = nil,
@@ -190,6 +250,7 @@ public struct StructuredAnalysisReport: Codable, Equatable {
         identificationConfidence: String? = nil,
         identificationEvidence: String? = nil,
         generalUses: [String]? = nil,
+        verifiedIndications: [VerifiedIndication]? = nil,
         mechanismOfAction: String? = nil,
         safetyWarnings: [String]? = nil,
         suitabilityState: String? = nil,
@@ -198,7 +259,8 @@ public struct StructuredAnalysisReport: Codable, Equatable {
         sourceReferences: [String]? = nil,
         normalizedOcrText: String? = nil,
         llmProvider: String? = nil,
-        assembledContext: [RetrievedEvidenceItem]? = nil
+        assembledContext: [RetrievedEvidenceItem]? = nil,
+        ocrDiagnostics: OCRDiagnostics? = nil
     ) {
         self.medicineName = medicineName
         self.brandName = brandName
@@ -208,6 +270,7 @@ public struct StructuredAnalysisReport: Codable, Equatable {
         self.identificationConfidence = identificationConfidence
         self.identificationEvidence = identificationEvidence
         self.generalUses = generalUses
+        self.verifiedIndications = verifiedIndications
         self.mechanismOfAction = mechanismOfAction
         self.safetyWarnings = safetyWarnings
         self.suitabilityState = suitabilityState
@@ -217,6 +280,7 @@ public struct StructuredAnalysisReport: Codable, Equatable {
         self.normalizedOcrText = normalizedOcrText
         self.llmProvider = llmProvider
         self.assembledContext = assembledContext
+        self.ocrDiagnostics = ocrDiagnostics
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -228,6 +292,7 @@ public struct StructuredAnalysisReport: Codable, Equatable {
         case identificationConfidence = "identification_confidence"
         case identificationEvidence = "identification_evidence"
         case generalUses = "general_uses"
+        case verifiedIndications = "verified_indications"
         case mechanismOfAction = "mechanism_of_action"
         case safetyWarnings = "safety_warnings"
         case suitabilityState = "suitability_state"
@@ -237,6 +302,7 @@ public struct StructuredAnalysisReport: Codable, Equatable {
         case normalizedOcrText = "normalized_ocr_text"
         case llmProvider = "llm_provider"
         case assembledContext = "assembled_context"
+        case ocrDiagnostics = "ocr_diagnostics"
     }
 }
 
@@ -285,6 +351,7 @@ public struct AnalysisSummaryCard: Codable, Equatable {
     public let retrieved: RetrievedEntities?
     public let structuredReport: StructuredAnalysisReport?
     public let assembledContext: [RetrievedEvidenceItem]?
+    public let ocrDiagnostics: OCRDiagnostics?
 
     public init(
         userText: String? = nil,
@@ -292,7 +359,8 @@ public struct AnalysisSummaryCard: Codable, Equatable {
         llmOutput: String? = nil,
         retrieved: RetrievedEntities? = nil,
         structuredReport: StructuredAnalysisReport? = nil,
-        assembledContext: [RetrievedEvidenceItem]? = nil
+        assembledContext: [RetrievedEvidenceItem]? = nil,
+        ocrDiagnostics: OCRDiagnostics? = nil
     ) {
         self.userText = userText
         self.ocrText = ocrText
@@ -300,6 +368,7 @@ public struct AnalysisSummaryCard: Codable, Equatable {
         self.retrieved = retrieved
         self.structuredReport = structuredReport
         self.assembledContext = assembledContext
+        self.ocrDiagnostics = ocrDiagnostics
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -309,6 +378,7 @@ public struct AnalysisSummaryCard: Codable, Equatable {
         case retrieved
         case structuredReport = "structured_report"
         case assembledContext = "assembled_context"
+        case ocrDiagnostics = "ocr_diagnostics"
     }
 }
 

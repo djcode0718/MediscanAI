@@ -20,15 +20,24 @@ public struct AnalysisUploadPayload: Equatable {
     public let text: String?
     public let image: MultipartFileItem?
     public let audioClips: [MultipartFileItem]
+    public let ocrEngine: String?
+    public let clientOcrText: String?
+    public let ocrDurationMs: Int?
 
     public init(
         text: String? = nil,
         image: MultipartFileItem? = nil,
-        audioClips: [MultipartFileItem] = []
+        audioClips: [MultipartFileItem] = [],
+        ocrEngine: String? = nil,
+        clientOcrText: String? = nil,
+        ocrDurationMs: Int? = nil
     ) {
         self.text = text
         self.image = image
         self.audioClips = audioClips
+        self.ocrEngine = ocrEngine
+        self.clientOcrText = clientOcrText
+        self.ocrDurationMs = ocrDurationMs
     }
 }
 
@@ -80,8 +89,9 @@ public final class MultipartFormDataEncoder {
         let hasText = payload.text != nil && !(payload.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         let hasImage = payload.image != nil && !payload.image!.data.isEmpty
         let hasAudio = !payload.audioClips.isEmpty
+        let hasClientOcr = payload.clientOcrText != nil && !(payload.clientOcrText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
 
-        guard hasText || hasImage || hasAudio else {
+        guard hasText || hasImage || hasAudio || hasClientOcr else {
             throw ValidationError.emptySubmission
         }
 
@@ -109,6 +119,19 @@ public final class MultipartFormDataEncoder {
         // Append text field
         if let text = payload.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             appendField(name: "text", value: text, to: &body)
+        }
+
+        // Append OCR metadata fields
+        if let ocrEngine = payload.ocrEngine {
+            appendField(name: "ocr_engine", value: ocrEngine, to: &body)
+        }
+
+        if let clientOcrText = payload.clientOcrText, !clientOcrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            appendField(name: "client_ocr_text", value: clientOcrText, to: &body)
+        }
+
+        if let ocrDurationMs = payload.ocrDurationMs {
+            appendField(name: "ocr_duration_ms", value: String(ocrDurationMs), to: &body)
         }
 
         // Append image field

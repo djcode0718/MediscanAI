@@ -201,4 +201,50 @@ final class AnalysisResultViewTests: XCTestCase {
         XCTAssertEqual(result.structuredReport?.medicineName, "Riboflavin Tablets IP 10 mg")
         XCTAssertEqual(result.timings?["total_duration_ms"]?.intValue, 450)
     }
+
+    func testAnalysisReportExporterWithVerifiedIndicationsAndDiagnostics() {
+        let structured = StructuredAnalysisReport(
+            medicineName: "Facitinib (Tofacitinib Tablets IP 5 mg)",
+            brandName: "Facitinib",
+            activeIngredient: "Tofacitinib",
+            strength: "5 mg",
+            dosageForm: "Tablets",
+            identificationConfidence: "HIGH",
+            generalUses: ["Rheumatoid arthritis"],
+            verifiedIndications: [
+                VerifiedIndication(
+                    indication: "Rheumatoid arthritis in adults",
+                    sourceName: "Indian Pharmacopoeia Monograph",
+                    jurisdiction: "India (CDSCO / IP)",
+                    supportingPassage: "Indicated for treatment of adult rheumatoid arthritis."
+                )
+            ],
+            mechanismOfAction: "Janus kinase (JAK) inhibitor",
+            safetyWarnings: ["Boxed Warning: Serious infections"],
+            suitabilityState: "NOT_ASSESSED",
+            suitabilityExplanation: "Only medicine packaging was provided. Personal suitability cannot be assessed without relevant clinical information and a qualified healthcare professional's evaluation.",
+            ocrDiagnostics: OCRDiagnostics(engine: "apple_vision", location: "on_device", durationMs: 1120, status: "SUCCESS", fallbackOccurred: false)
+        )
+
+        let card = AnalysisSummaryCard(
+            userText: nil,
+            ocrText: "Facitinib 5 Tofacitinib Tablets IP 5 mg",
+            llmOutput: "Sample LLM",
+            retrieved: RetrievedEntities(diseases: [], drugs: [], drugDict: []),
+            structuredReport: structured,
+            ocrDiagnostics: OCRDiagnostics(engine: "apple_vision", location: "on_device", durationMs: 1120, status: "SUCCESS", fallbackOccurred: false)
+        )
+
+        let reportText = AnalysisReportExporter.generateTextReport(
+            analysisId: 105,
+            card: card,
+            meta: AnalysisMetadata(mismatch: nil, mismatchDetails: nil, ocrStatus: "SUCCESS", fastPath: false),
+            timings: ["total_duration_ms": .integer(1500), "ocr_total_ms": .integer(1120)]
+        )
+
+        XCTAssertTrue(reportText.contains("Indian Pharmacopoeia Monograph [India (CDSCO / IP)]"))
+        XCTAssertTrue(reportText.contains("Apple Vision (On-device)"))
+        XCTAssertTrue(reportText.contains("SKIPPED (Image-only analysis intent)"))
+        XCTAssertTrue(reportText.contains("Only medicine packaging was provided"))
+    }
 }

@@ -6,8 +6,7 @@ public struct AnalysisResultView: View {
     public let result: AnalysisResultResponse
     public let onDismiss: () -> Void
 
-    @State private var isOCRTextExpanded: Bool = false
-    @State private var isRetrievedExpanded: Bool = false
+    @State private var isDiagnosticsExpanded: Bool = false
     @State private var isExportSheetPresented: Bool = false
     @State private var exportFileUrl: URL? = nil
 
@@ -48,15 +47,8 @@ public struct AnalysisResultView: View {
                         // 5. Important Safety Warnings & Precautions
                         safetyWarningsCard
 
-                        // 6. Extracted Packaging Text Drawer (Collapsed by default)
-                        if let ocrText = result.card.ocrText, !ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            collapsibleOCRDrawer(ocrText: ocrText)
-                        }
-
-                        // 7. Technical Knowledge Base Retrieval Drawer (Collapsed by default)
-                        if hasRetrievedEntities {
-                            collapsibleTechnicalRetrievalDrawer
-                        }
+                        // 6. Developer Diagnostics Drawer (Collapsed by default)
+                        developerDiagnosticsDrawer
 
                         // 8. Execution Timing Metrics
                         if let timings = result.timings, !timings.isEmpty {
@@ -352,7 +344,7 @@ public struct AnalysisResultView: View {
 
                 Spacer()
 
-                Text(report?.suitabilityState ?? "NOT_ASSESSED")
+                Text(suitabilityBadgeLabel)
                     .font(.appCaption2)
                     .fontWeight(.bold)
                     .foregroundColor(AppColors.textPrimary)
@@ -364,7 +356,7 @@ public struct AnalysisResultView: View {
 
             AppDivider()
 
-            Text(report?.suitabilityExplanation ?? "Personal clinical suitability cannot be determined from packaging inspection alone. No clinical symptoms, patient diagnosis, or medical history were provided. Please consult a qualified physician or pharmacist.")
+            Text(report?.suitabilityExplanation ?? "Only medicine packaging was provided. Personal suitability cannot be assessed without relevant clinical information and a qualified healthcare professional's evaluation.")
                 .font(.appBody)
                 .foregroundColor(AppColors.textSecondary)
                 .lineSpacing(3)
@@ -378,6 +370,22 @@ public struct AnalysisResultView: View {
             RoundedRectangle(cornerRadius: AppRadius.large)
                 .stroke(AppColors.borderSubtle, lineWidth: 1)
         )
+    }
+
+    private var suitabilityBadgeLabel: String {
+        guard let state = report?.suitabilityState else { return "Not assessed" }
+        switch state {
+        case "NOT_ASSESSED":
+            return "Not assessed"
+        case "ASSESSED_WITH_LIMITATIONS":
+            return "Assessed with limitations"
+        case "SUITABLE":
+            return "Suitable"
+        case "CONTRAINDICATED":
+            return "Contraindicated"
+        default:
+            return state.replacingOccurrences(of: "_", with: " ").capitalized
+        }
     }
 
     // MARK: - 3. Approved Clinical Indications
@@ -397,25 +405,50 @@ public struct AnalysisResultView: View {
 
             AppDivider()
 
-            let uses = report?.generalUses ?? []
-            if !uses.isEmpty {
-                VStack(alignment: .leading, spacing: AppSpacing.compact) {
-                    ForEach(uses, id: \.self) { item in
-                        HStack(alignment: .top, spacing: AppSpacing.compact) {
-                            Text("•")
-                                .font(.appBody)
-                                .foregroundColor(AppColors.textSecondary)
-                            Text(item)
-                                .font(.appBody)
-                                .foregroundColor(AppColors.textPrimary)
-                                .fixedSize(horizontal: false, vertical: true)
+            if let indications = report?.verifiedIndications, !indications.isEmpty {
+                VStack(alignment: .leading, spacing: AppSpacing.standard) {
+                    ForEach(indications, id: \.indication) { item in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(alignment: .top, spacing: AppSpacing.compact) {
+                                Text("•")
+                                    .font(.appBody)
+                                    .foregroundColor(AppColors.textSecondary)
+                                Text(item.indication)
+                                    .font(.appBody)
+                                    .foregroundColor(AppColors.textPrimary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+
+                            HStack(spacing: AppSpacing.micro) {
+                                Text("Source: \(item.sourceName) (\(item.jurisdiction))")
+                                    .font(.appCaption2)
+                                    .foregroundColor(AppColors.textTertiary)
+                            }
+                            .padding(.leading, AppSpacing.standard)
                         }
                     }
                 }
             } else {
-                Text("Standard therapeutic indications governed by official pharmacopoeia prescribing monographs.")
-                    .font(.appBody)
-                    .foregroundColor(AppColors.textSecondary)
+                let uses = report?.generalUses ?? []
+                if !uses.isEmpty {
+                    VStack(alignment: .leading, spacing: AppSpacing.compact) {
+                        ForEach(uses, id: \.self) { item in
+                            HStack(alignment: .top, spacing: AppSpacing.compact) {
+                                Text("•")
+                                    .font(.appBody)
+                                    .foregroundColor(AppColors.textSecondary)
+                                Text(item)
+                                    .font(.appBody)
+                                    .foregroundColor(AppColors.textPrimary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                } else {
+                    Text("Standard therapeutic indications governed by official pharmacopoeia prescribing monographs.")
+                        .font(.appBody)
+                        .foregroundColor(AppColors.textSecondary)
+                }
             }
         }
         .padding(AppSpacing.standard)
@@ -509,112 +542,45 @@ public struct AnalysisResultView: View {
         )
     }
 
-    // MARK: - 6. Extracted Packaging Text Drawer (Collapsed by default)
+    // MARK: - 6. Developer Diagnostics Drawer (Collapsed by default)
 
-    private func collapsibleOCRDrawer(ocrText: String) -> some View {
+    private var developerDiagnosticsDrawer: some View {
         VStack(alignment: .leading, spacing: AppSpacing.compact) {
             Button {
                 withAnimation(.easeInOut(duration: 0.2)) {
-                    isOCRTextExpanded.toggle()
+                    isDiagnosticsExpanded.toggle()
                 }
             } label: {
                 HStack {
-                    Image(systemName: "doc.text.magnifyingglass")
+                    Image(systemName: "wrench.and.screwdriver")
                         .foregroundColor(AppColors.textSecondary)
 
-                    Text("Extracted Packaging Text")
+                    Text("Developer Diagnostics")
                         .font(.appSubheadline)
                         .fontWeight(.medium)
                         .foregroundColor(AppColors.textPrimary)
 
                     Spacer()
 
-                    Image(systemName: isOCRTextExpanded ? "chevron.up" : "chevron.down")
+                    Image(systemName: isDiagnosticsExpanded ? "chevron.up" : "chevron.down")
                         .font(.caption)
                         .foregroundColor(AppColors.textSecondary)
                 }
             }
-            .accessibilityIdentifier("OCRDrawerToggleButton")
+            .accessibilityIdentifier("DeveloperDiagnosticsToggleButton")
 
-            if isOCRTextExpanded {
-                VStack(alignment: .leading, spacing: AppSpacing.micro) {
-                    Text(ocrText)
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundColor(AppColors.textSecondary)
-                        .padding(AppSpacing.compact)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(AppColors.surfaceSecondary)
-                        .clipShape(RoundedRectangle(cornerRadius: AppRadius.small))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: AppRadius.small)
-                                .stroke(AppColors.borderSubtle, lineWidth: 1)
-                        )
-                }
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-        }
-        .padding(AppSpacing.standard)
-        .background(AppColors.surfacePrimary)
-        .clipShape(RoundedRectangle(cornerRadius: AppRadius.large))
-        .overlay(
-            RoundedRectangle(cornerRadius: AppRadius.large)
-                .stroke(AppColors.borderSubtle, lineWidth: 1)
-        )
-    }
-
-    // MARK: - 7. Technical Knowledge Base Retrieval Drawer (Collapsed by default)
-
-    private var hasRetrievedEntities: Bool {
-        guard let retrieved = result.card.retrieved else { return false }
-        let dCount = retrieved.diseases?.count ?? 0
-        let drugCount = retrieved.drugs?.count ?? 0
-        let ocrDrugCount = retrieved.drugsFromOcr?.count ?? 0
-        let dictCount = retrieved.drugDict?.count ?? 0
-        return (dCount + drugCount + ocrDrugCount + dictCount) > 0
-    }
-
-    private var collapsibleTechnicalRetrievalDrawer: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.compact) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    isRetrievedExpanded.toggle()
-                }
-            } label: {
-                HStack {
-                    Image(systemName: "server.rack")
-                        .foregroundColor(AppColors.textSecondary)
-
-                    Text("Technical Retrieval Diagnostics")
-                        .font(.appSubheadline)
-                        .fontWeight(.medium)
-                        .foregroundColor(AppColors.textPrimary)
-
-                    Spacer()
-
-                    Image(systemName: isRetrievedExpanded ? "chevron.up" : "chevron.down")
-                        .font(.caption)
-                        .foregroundColor(AppColors.textSecondary)
-                }
-            }
-            .accessibilityIdentifier("RetrievedDrawerToggleButton")
-
-            if isRetrievedExpanded {
+            if isDiagnosticsExpanded {
                 VStack(alignment: .leading, spacing: AppSpacing.standard) {
-                    if let dictDrugs = result.card.retrieved?.drugDict, !dictDrugs.isEmpty {
-                        retrievalChannelSection(title: "Drug Dictionary Index (OCR Match)", items: dictDrugs)
+                    // A. OCR Pipeline Diagnostics
+                    ocrDiagnosticsSection
+
+                    // B. Extracted Packaging Text
+                    if let ocrText = result.card.ocrText, !ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        rawOCRTextSection(ocrText: ocrText)
                     }
 
-                    if let ocrDrugs = result.card.retrieved?.drugsFromOcr, !ocrDrugs.isEmpty {
-                        retrievalChannelSection(title: "Drug Formulary Index (OCR Match)", items: ocrDrugs)
-                    }
-
-                    if let diseases = result.card.retrieved?.diseases, !diseases.isEmpty {
-                        retrievalChannelSection(title: "Clinical Disease Index (Symptom Match)", items: diseases)
-                    }
-
-                    if let drugs = result.card.retrieved?.drugs, !drugs.isEmpty {
-                        retrievalChannelSection(title: "Drug Formulary Index (Symptom Match)", items: drugs)
-                    }
+                    // C. Knowledge Base Retrieval Channels & Logits
+                    retrievalChannelsDiagnosticsSection
                 }
                 .padding(.top, AppSpacing.micro)
                 .transition(.opacity.combined(with: .move(edge: .top)))
@@ -627,6 +593,94 @@ public struct AnalysisResultView: View {
             RoundedRectangle(cornerRadius: AppRadius.large)
                 .stroke(AppColors.borderSubtle, lineWidth: 1)
         )
+    }
+
+    private var ocrDiagnosticsSection: some View {
+        let diag = result.card.ocrDiagnostics ?? report?.ocrDiagnostics
+        let engine = diag?.engine ?? "apple_vision"
+        let location = diag?.location ?? "on_device"
+        let duration = diag?.durationMs ?? result.timings?["ocr_total_ms"]?.intValue ?? 0
+
+        return VStack(alignment: .leading, spacing: 4) {
+            Text("OCR Inference Pipeline")
+                .font(.appCaption1)
+                .fontWeight(.semibold)
+                .foregroundColor(AppColors.textSecondary)
+
+            HStack {
+                Text("Engine: \(engine == "apple_vision" ? "Apple Vision" : "PaddleOCR")")
+                    .font(.appCaption2)
+                    .foregroundColor(AppColors.textPrimary)
+                Spacer()
+                Text("Location: \(location == "on_device" ? "On-Device" : "Backend Server")")
+                    .font(.appCaption2)
+                    .foregroundColor(AppColors.textTertiary)
+                Spacer()
+                Text("\(duration) ms")
+                    .font(.system(.caption2, design: .monospaced))
+                    .foregroundColor(AppColors.textTertiary)
+            }
+        }
+        .padding(AppSpacing.compact)
+        .background(AppColors.surfaceSecondary)
+        .clipShape(RoundedRectangle(cornerRadius: AppRadius.small))
+    }
+
+    private func rawOCRTextSection(ocrText: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Extracted Raw Packaging Text")
+                .font(.appCaption1)
+                .fontWeight(.semibold)
+                .foregroundColor(AppColors.textSecondary)
+
+            Text(ocrText)
+                .font(.system(.caption, design: .monospaced))
+                .foregroundColor(AppColors.textSecondary)
+                .padding(AppSpacing.compact)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(AppColors.surfaceSecondary)
+                .clipShape(RoundedRectangle(cornerRadius: AppRadius.small))
+                .overlay(
+                    RoundedRectangle(cornerRadius: AppRadius.small)
+                        .stroke(AppColors.borderSubtle, lineWidth: 1)
+                )
+        }
+    }
+
+    private var retrievalChannelsDiagnosticsSection: some View {
+        VStack(alignment: .leading, spacing: AppSpacing.standard) {
+            Text("Knowledge Base Retrieval Channels")
+                .font(.appCaption1)
+                .fontWeight(.semibold)
+                .foregroundColor(AppColors.textSecondary)
+
+            if let dictDrugs = result.card.retrieved?.drugDict, !dictDrugs.isEmpty {
+                retrievalChannelSection(title: "Drug Dictionary Index (OCR Match)", items: dictDrugs)
+            }
+
+            if let ocrDrugs = result.card.retrieved?.drugsFromOcr, !ocrDrugs.isEmpty {
+                retrievalChannelSection(title: "Drug Formulary Index (OCR Match)", items: ocrDrugs)
+            }
+
+            if (result.card.retrieved?.diseases?.isEmpty ?? true) && (result.card.retrieved?.drugs?.isEmpty ?? true) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Clinical Disease & Symptom Drug Channels:")
+                        .font(.appCaption2)
+                        .foregroundColor(AppColors.textTertiary)
+                    Text("Skipped — Image-only scan with no clinical symptoms provided.")
+                        .font(.appCaption2)
+                        .foregroundColor(AppColors.textSecondary)
+                }
+                .padding(.vertical, 2)
+            } else {
+                if let diseases = result.card.retrieved?.diseases, !diseases.isEmpty {
+                    retrievalChannelSection(title: "Clinical Disease Index (Symptom Match)", items: diseases)
+                }
+                if let drugs = result.card.retrieved?.drugs, !drugs.isEmpty {
+                    retrievalChannelSection(title: "Drug Formulary Index (Symptom Match)", items: drugs)
+                }
+            }
+        }
     }
 
     private func retrievalChannelSection(title: String, items: [RetrievedItem]) -> some View {

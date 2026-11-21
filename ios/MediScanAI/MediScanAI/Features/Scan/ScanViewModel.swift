@@ -42,6 +42,7 @@ public final class ScanViewModel: @unchecked Sendable {
     public private(set) var isTorchOn: Bool = false
     public private(set) var errorMessage: String?
     public private(set) var retryCountdown: Int?
+    public private(set) var ocrDurationMs: Int? = nil
 
     public var selectedPhotoItem: PhotosPickerItem? {
         didSet {
@@ -171,19 +172,34 @@ public final class ScanViewModel: @unchecked Sendable {
 
     @MainActor
     public func extractText(from image: UIImage) async {
-        logger.info("Starting Vision OCR recognition...")
+        let engine = OCREngineManager.shared.selectedEngine
+        if engine == .paddleOCR {
+            logger.info("PaddleOCR engine selected. On-device Vision OCR skipped for single backend engine execution.")
+            self.ocrResult = OCRResult.empty
+            self.ocrConfidence = 0.0
+            self.extractedText = ""
+            self.ocrDurationMs = nil
+            self.currentStep = .review
+            return
+        }
+
+        logger.info("Starting on-device Apple Vision OCR recognition...")
+        let startTime = CFAbsoluteTimeGetCurrent()
         do {
             let result = try await ocrService.recognizeText(in: image)
+            let duration = Int((CFAbsoluteTimeGetCurrent() - startTime) * 1000)
+            self.ocrDurationMs = duration
             self.ocrResult = result
             self.ocrConfidence = result.averageConfidence
             self.extractedText = result.rawText
             self.currentStep = .review
-            logger.info("OCR completed successfully. Detected lines: \(result.lines.count), avg confidence: \(result.averageConfidence)")
+            logger.info("Vision OCR completed in \(duration)ms. Detected lines: \(result.lines.count), avg confidence: \(result.averageConfidence)")
         } catch {
             logger.warning("OCR extraction failed, proceeding to review with empty text: \(error.localizedDescription)")
             self.ocrResult = OCRResult.empty
             self.ocrConfidence = 0.0
             self.extractedText = ""
+            self.ocrDurationMs = nil
             self.currentStep = .review
         }
     }
@@ -203,6 +219,7 @@ public final class ScanViewModel: @unchecked Sendable {
         extractedText = ""
         ocrResult = nil
         ocrConfidence = 0.0
+        ocrDurationMs = nil
         selectedPhotoItem = nil
         errorMessage = nil
         retryCountdown = nil
@@ -224,8 +241,8 @@ public final class ScanViewModel: @unchecked Sendable {
         errorMessage = nil
         retryCountdown = nil
 
+        let selectedEngine = OCREngineManager.shared.selectedEngine
         let trimmedText = extractedText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let textPayload = trimmedText.isEmpty ? nil : trimmedText
 
         let imageItem = MultipartFileItem(
             fieldName: "image",
@@ -234,13 +251,31 @@ public final class ScanViewModel: @unchecked Sendable {
             data: processed.jpegData
         )
 
-        let payload = AnalysisUploadPayload(
-            text: textPayload,
-            image: imageItem,
-            audioClips: []
-        )
+        // Single-engine submission: packaging text is sent in clientOcrText (never in text,
+        // which is strictly reserved for clinical patient symptoms in Phase 8).
+        let payload: AnalysisUploadPayload
+        if selectedEngine == .appleVision {
+            let clientText = trimmedText.isEmpty ? nil : trimmedText
+            payload = AnalysisUploadPayload(
+                text: nil,
+                image: imageItem,
+                audioClips: [],
+                ocrEngine: "apple_vision",
+                clientOcrText: clientText,
+                ocrDurationMs: ocrDurationMs
+            )
+        } else {
+            payload = AnalysisUploadPayload(
+                text: nil,
+                image: imageItem,
+                audioClips: [],
+                ocrEngine: "paddleocr",
+                clientOcrText: nil,
+                ocrDurationMs: nil
+            )
+        }
 
-        logger.info("Submitting analysis payload: imageSize=\(processed.byteSize)B, textLength=\(textPayload?.count ?? 0)")
+        logger.info("Submitting analysis payload [engine: \(selectedEngine.rawValue)]: imageSize=\(processed.byteSize)B, clientOcr=\(payload.clientOcrText?.count ?? 0) chars")
 
         do {
             let result: AnalysisResultResponse = try await networkClient.sendMultipart(

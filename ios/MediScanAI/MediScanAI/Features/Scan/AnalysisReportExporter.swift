@@ -76,14 +76,22 @@ public struct AnalysisReportExporter {
         lines.append("--------------------------------------------------------------------------------")
         lines.append("3. APPROVED CLINICAL INDICATIONS & GENERAL USES")
         lines.append("--------------------------------------------------------------------------------")
-        if let uses = structured?.generalUses, !uses.isEmpty {
+        if let indications = structured?.verifiedIndications, !indications.isEmpty {
+            for ind in indications {
+                lines.append("• Indication: \(ind.indication)")
+                lines.append("  Authority:  \(ind.sourceName) [\(ind.jurisdiction)]")
+                lines.append("  Grounding:  \"\(ind.supportingPassage)\"")
+                lines.append("")
+            }
+        } else if let uses = structured?.generalUses, !uses.isEmpty {
             for use in uses {
                 lines.append("• \(use)")
             }
+            lines.append("")
         } else {
             lines.append("• Standard approved therapeutic indications under licensed medical supervision.")
+            lines.append("")
         }
-        lines.append("")
 
         // 4. Mechanism of Action
         lines.append("--------------------------------------------------------------------------------")
@@ -143,10 +151,19 @@ public struct AnalysisReportExporter {
 
         // A. Raw & Extracted Packaging Text
         lines.append("--------------------------------------------------------------------------------")
-        lines.append("A. PACKAGING OCR TEXT EXTRACTION")
+        lines.append("A. PACKAGING OCR TEXT EXTRACTION & ENGINE TELEMETRY")
         lines.append("--------------------------------------------------------------------------------")
+        let diag = card.ocrDiagnostics ?? structured?.ocrDiagnostics
+        let engineName = diag?.engine == "paddleocr" ? "PaddleOCR (Backend Server)" : "Apple Vision (On-device)"
+        let engineLoc = diag?.location == "backend_server" ? "Backend Server (CPU)" : "Client Device (Apple Neural Engine)"
+        lines.append("OCR Engine:        \(engineName)")
+        lines.append("Execution Realm:   \(engineLoc)")
+        if let duration = diag?.durationMs {
+            lines.append("OCR Duration:      \(duration) ms")
+        }
+        lines.append("")
         if let ocr = card.ocrText, !ocr.isEmpty {
-            lines.append("Raw OCR Text:")
+            lines.append("Raw Extracted Label Text:")
             lines.append(ocr)
         } else {
             lines.append("No OCR text was detected or retained.")
@@ -160,7 +177,7 @@ public struct AnalysisReportExporter {
 
         // B. Knowledge Base Retrieval Records
         lines.append("--------------------------------------------------------------------------------")
-        lines.append("B. KNOWLEDGE BASE RETRIEVAL CANDIDATES")
+        lines.append("B. KNOWLEDGE BASE RETRIEVAL CANDIDATES & CHANNEL ROUTING")
         lines.append("--------------------------------------------------------------------------------")
         var hasAnyRetrieval = false
 
@@ -195,6 +212,8 @@ public struct AnalysisReportExporter {
                 lines.append("  • Key: \(item.key) | Condition: \(name) | \(scoreLabel)")
             }
             lines.append("")
+        } else {
+            lines.append("[Channel: Clinical Disease Index] -> SKIPPED (Image-only analysis intent)")
         }
 
         if let symptomDrugs = card.retrieved?.drugs, !symptomDrugs.isEmpty {
@@ -206,7 +225,10 @@ public struct AnalysisReportExporter {
                 lines.append("  • Key: \(item.key) | Medication: \(name) | \(scoreLabel)")
             }
             lines.append("")
+        } else {
+            lines.append("[Channel: Drug Formulary (Symptoms)] -> SKIPPED (Image-only analysis intent)")
         }
+        lines.append("")
 
         if !hasAnyRetrieval {
             lines.append("No retrieval candidates were queried or retained for this record.")

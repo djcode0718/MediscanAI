@@ -143,18 +143,26 @@ public struct OCRReviewView: View {
     }
 
     private var ocrStatusBanner: some View {
-        HStack(spacing: AppSpacing.compact) {
-            if !viewModel.extractedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        let engine = OCREngineManager.shared.selectedEngine
+
+        return HStack(spacing: AppSpacing.compact) {
+            if engine == .paddleOCR {
+                Image(systemName: "server.rack")
+                    .foregroundColor(AppColors.textSecondary)
+                Text("PaddleOCR (Backend Server) — Label will be extracted upon submission")
+                    .font(.appCaption1)
+                    .foregroundColor(AppColors.textSecondary)
+            } else if !viewModel.extractedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 if viewModel.ocrConfidence >= 0.85 {
                     Image(systemName: "checkmark.circle.fill")
                         .foregroundColor(AppColors.statusSuccess)
-                    Text("Label text detected (\(Int(viewModel.ocrConfidence * 100))% confidence)")
+                    Text("Apple Vision: Label detected (\(Int(viewModel.ocrConfidence * 100))% conf\(viewModel.ocrDurationMs.map { ", \($0)ms" } ?? ""))")
                         .font(.appCaption1)
                         .foregroundColor(AppColors.statusSuccess)
                 } else {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundColor(AppColors.statusWarning)
-                    Text("Low detection confidence (\(Int(viewModel.ocrConfidence * 100))%) — verify text below")
+                    Text("Low confidence (\(Int(viewModel.ocrConfidence * 100))%) — verify text below")
                         .font(.appCaption1)
                         .foregroundColor(AppColors.statusWarning)
                 }
@@ -168,19 +176,21 @@ public struct OCRReviewView: View {
 
             Spacer()
 
-            Button {
-                Task { @MainActor in
-                    await viewModel.retryOCR()
+            if engine == .appleVision {
+                Button {
+                    Task { @MainActor in
+                        await viewModel.retryOCR()
+                    }
+                } label: {
+                    HStack(spacing: 2) {
+                        Image(systemName: "arrow.clockwise")
+                        Text("Re-run")
+                    }
+                    .font(.appCaption2)
+                    .foregroundColor(AppColors.textPrimary)
                 }
-            } label: {
-                HStack(spacing: 2) {
-                    Image(systemName: "arrow.clockwise")
-                    Text("Re-run")
-                }
-                .font(.appCaption2)
-                .foregroundColor(AppColors.textPrimary)
+                .accessibilityIdentifier("OCRReviewRetryButton")
             }
-            .accessibilityIdentifier("OCRReviewRetryButton")
         }
         .padding(.horizontal, AppSpacing.standard)
         .padding(.vertical, AppSpacing.compact)
