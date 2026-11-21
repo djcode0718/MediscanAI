@@ -446,8 +446,9 @@ async def analyze(
         db.refresh(analysis)
         stage_timings["db_persistence_ms"] = int((time.perf_counter() - t_persist_start) * 1000)
 
-        # Attach persisted analysis_id and stage timings to API response
+        # Attach persisted analysis_id, verdict and stage timings to API response
         result["analysis_id"] = analysis.id
+        result["verdict"] = verdict_headline
         result["timings"] = stage_timings
 
         # 9. Record Operational Audit Event

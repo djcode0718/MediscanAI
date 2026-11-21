@@ -49,6 +49,26 @@ KNOWN_MEDICINES = {
     "cyanocobalamin", "thiamine", "pyridoxine", "ascorbic acid", "cholecalciferol"
 }
 
+# Known brand names mapping to their generic active ingredients
+KNOWN_BRAND_TO_GENERIC = {
+    "facitinib": "Tofacitinib",
+    "xeljanz": "Tofacitinib",
+    "tylenol": "Paracetamol",
+    "panadol": "Paracetamol",
+    "crocin": "Paracetamol",
+    "calpol": "Paracetamol",
+    "advil": "Ibuprofen",
+    "motrin": "Ibuprofen",
+    "brufen": "Ibuprofen",
+    "augmentin": "Amoxicillin",
+    "zithromax": "Azithromycin",
+    "azithral": "Azithromycin",
+    "lipitor": "Atorvastatin",
+    "crestor": "Rosuvastatin",
+    "prilosec": "Omeprazole",
+    "pantocid": "Pantoprazole",
+}
+
 # Noise tokens common on packaging strips to ignore
 PACKAGING_STOPWORDS = {
     "tablets", "tablet", "capsules", "capsule", "syrup", "suspension", "injection",
@@ -64,6 +84,20 @@ PACKAGING_STOPWORDS = {
 }
 
 
+def _preprocess_packaging_text(text: str) -> str:
+    """Preprocesses raw OCR text to resolve split tokens and common OCR noise."""
+    cleaned = text
+    # Join split pharmaceutical tokens
+    cleaned = re.sub(r"\btofacit\s+nib\b", "Tofacitinib", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\bfacit\s+nib\b", "Facitinib", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\btofacilinib\b", "Tofacitinib", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\bribo\s+flavin\b", "Riboflavin", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\bpibo\s*flavin\b", "Riboflavin", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\bpara\s+cetamol\b", "Paracetamol", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\bdextro\s+methorphan\b", "Dextromethorphan", cleaned, flags=re.IGNORECASE)
+    return cleaned
+
+
 def extract_medicine_candidates(ocr_text: str) -> Dict[str, Any]:
     """
     Extracts structured medicine information from OCR-extracted packaging text:
@@ -74,6 +108,15 @@ def extract_medicine_candidates(ocr_text: str) -> Dict[str, Any]:
     - brand_name (if distinguishable)
     - clean_query (for targeted dense/sparse retrieval)
     - confidence (HIGH, MEDIUM, LOW, UNCONFIRMED)
+    - evidence: summary of corroborating evidence
+
+    Confidence rules:
+    - HIGH: Corroborated active ingredient (known medicine or explicit formulation with
+            strength/dosage form/pharmacopoeia). Never assigned on pharmaceutical suffix alone.
+    - MEDIUM: Active ingredient matched by INN stem or dictionary but lacking full corroboration,
+              or identified via brand match.
+    - LOW: Isolated suffix match or weak uncorroborated single token.
+    - UNCONFIRMED: No valid medicine entity detected.
     """
     if not ocr_text or not ocr_text.strip():
         return {
@@ -87,7 +130,7 @@ def extract_medicine_candidates(ocr_text: str) -> Dict[str, Any]:
             "evidence": "No text detected."
         }
 
-    raw = ocr_text.strip()
+    raw = _preprocess_packaging_text(ocr_text.strip())
     evidence_pieces = []
 
     # 1. Strength extraction (e.g. 5 mg, 10 mg, 500 mg, 0.5 ml)
@@ -108,44 +151,86 @@ def extract_medicine_candidates(ocr_text: str) -> Dict[str, Any]:
 
     # 3. Pharmacopoeia standard
     pharma_match = re.search(r"\b(I\.?P\.?|B\.?P\.?|U\.?S\.?P\.?|E\.?P\.?)\b", raw)
-    pharmacopoeia = pharma_match.group(1).replace(".", "").upper() if pharma_match else None
+    if pharma_match:
+        pharmacopoeia = pharma_match.group(1).replace(".", "").upper()
+    else:
+        # Check OCR noise for IP (e.g. "Tablets 1P", "Tablets LP", "Tablets P 5mg")
+        ip_noise_match = re.search(r"\b(?:Tablets?|Capsules?)\s+(?:1P|LP|P)\s+\d", raw, re.IGNORECASE)
+        if ip_noise_match:
+            pharmacopoeia = "IP"
+        else:
+            pharmacopoeia = None
 
-    # 4. Active Ingredient Extraction
+    if pharmacopoeia:
+        evidence_pieces.append(f"Pharmacopoeia: {pharmacopoeia}")
+
+    # 4. Check for explicit composition statement ("Each coated tablet contains...", "equivalent to...")
+    has_composition_clause = bool(re.search(r"\b(?:contains|equivalent\s+to|each\s+uncoated|each\s+film)\b", raw, re.IGNORECASE))
+    if has_composition_clause:
+        evidence_pieces.append("Explicit formulation/composition clause present")
+
+    # 5. Active Ingredient & Brand Name Extraction
     active_ingredient = None
     brand_name = None
-    confidence = "LOW"
+    matched_via_dict = False
+    matched_via_inn_suffix = False
 
-    # Pattern A: Check for KNOWN_MEDICINES or INN matches first across all tokens
+    # Extract all candidate alphabetic tokens (>= 4 chars)
     all_tokens = [t.capitalize() for t in re.findall(r"\b[A-Za-z]{4,}\b", raw)]
-    inn_matches = [
-        t for t in all_tokens
-        if (t.lower() in KNOWN_MEDICINES or any(t.lower().endswith(s) for s in INN_STEMS))
-        and t.lower() not in PACKAGING_STOPWORDS
-    ]
-    # Prefer exact matches from KNOWN_MEDICINES if available
-    known_matches = [t for t in inn_matches if t.lower() in KNOWN_MEDICINES]
-    if known_matches:
-        active_ingredient = Counter(known_matches).most_common(1)[0][0]
-        confidence = "HIGH"
-        evidence_pieces.append(f"Confirmed pharmacopoeia active ingredient: {active_ingredient}")
-    elif inn_matches:
-        active_ingredient = Counter(inn_matches).most_common(1)[0][0]
-        confidence = "HIGH"
-        evidence_pieces.append(f"INN pharmaceutical match: {active_ingredient}")
 
-    # Pattern B: "equivalent to <Ingredient> ... <Strength>" overrides if explicit
-    equiv_match = re.search(r"equivalent\s+to\s+([A-Za-z]{3,}(?:\s+[A-Za-z]{3,})?)", raw, re.IGNORECASE)
+    # Check for registered trademark symbol (®) or brand indicator
+    registered_brand_match = re.search(r"\b([A-Za-z]{4,})\s*[®™]", raw)
+    if registered_brand_match:
+        cand_brand = registered_brand_match.group(1).capitalize()
+        if cand_brand.lower() not in PACKAGING_STOPWORDS:
+            brand_name = cand_brand
+            evidence_pieces.append(f"Brand identified via trademark: {brand_name}")
+
+    # Check for known brand names from dictionary
+    for t in all_tokens:
+        if t.lower() in KNOWN_BRAND_TO_GENERIC:
+            if not brand_name:
+                brand_name = t
+            if not active_ingredient:
+                active_ingredient = KNOWN_BRAND_TO_GENERIC[t.lower()]
+                matched_via_dict = True
+                evidence_pieces.append(f"Brand '{t}' mapped to active ingredient: {active_ingredient}")
+            break
+
+    # Check for "equivalent to <Ingredient>"
+    equiv_match = re.search(r"equivalent\s+to\s+([A-Za-z]{4,}(?:\s+[A-Za-z]{4,})?)", raw, re.IGNORECASE)
     if equiv_match:
         cand = equiv_match.group(1).strip().capitalize()
-        if cand.lower() not in PACKAGING_STOPWORDS:
-            active_ingredient = cand
-            confidence = "HIGH"
+        cand_tokens = cand.split()
+        cand_word = cand_tokens[0] if cand_tokens else cand
+        if cand_word.lower() not in PACKAGING_STOPWORDS:
+            active_ingredient = cand_word
+            matched_via_dict = (cand_word.lower() in KNOWN_MEDICINES)
             evidence_pieces.append(f"Equivalent active ingredient declared: {active_ingredient}")
 
-    # Pattern C: "<Ingredient> Tablets IP <Strength>" or "<Ingredient> Citrate IP"
+    # Check for KNOWN_MEDICINES in packaging text
+    if not active_ingredient:
+        known_found = [t for t in all_tokens if t.lower() in KNOWN_MEDICINES]
+        if known_found:
+            active_ingredient = Counter(known_found).most_common(1)[0][0]
+            matched_via_dict = True
+            evidence_pieces.append(f"Confirmed pharmacopoeia active ingredient: {active_ingredient}")
+
+    # Check for INN suffix matches
+    if not active_ingredient:
+        inn_found = [
+            t for t in all_tokens
+            if any(t.lower().endswith(s) for s in INN_STEMS) and t.lower() not in PACKAGING_STOPWORDS
+        ]
+        if inn_found:
+            active_ingredient = Counter(inn_found).most_common(1)[0][0]
+            matched_via_inn_suffix = True
+            evidence_pieces.append(f"INN pharmaceutical suffix match: {active_ingredient}")
+
+    # Check primary label title pattern: "<Ingredient> Tablets IP <Strength>" or "<Ingredient> Citrate"
     if not active_ingredient:
         title_match = re.search(
-            r"\b([A-Za-z]{4,})\s+(?:Tablets?|Capsules?|Syrup|Injection|Suspension|Citrate|Hydrochloride|HCL|Sulphate|Sulfate|Phosphate)?\s*(?:I\.?P\.?|B\.?P\.?|U\.?S\.?P\.?)?\s*(?:\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml))?",
+            r"\b([A-Za-z]{4,})\s+(?:Tablets?|Capsules?|Syrup|Injection|Suspension|Citrate|Hydrochloride|HCL|Sulphate|Sulfate|Phosphate)\s*(?:I\.?P\.?|B\.?P\.?|U\.?S\.?P\.?|1P|LP)?\s*(?:\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml))?",
             raw,
             re.IGNORECASE
         )
@@ -153,20 +238,62 @@ def extract_medicine_candidates(ocr_text: str) -> Dict[str, Any]:
             cand = title_match.group(1).strip().capitalize()
             if cand.lower() not in PACKAGING_STOPWORDS:
                 active_ingredient = cand
-                confidence = "HIGH" if any(cand.lower().endswith(s) for s in INN_STEMS) or cand.lower() in KNOWN_MEDICINES else "MEDIUM"
                 evidence_pieces.append(f"Primary label title candidate: {active_ingredient}")
 
-    # Pattern D: Extract distinct brand name if present on strip
-    # Look for standalone capitalized names before the active ingredient statement
-    lines = [line.strip() for line in raw.split("\n") if line.strip()]
-    for line in lines[:5]:
-        words = line.split()
-        if len(words) == 1 and words[0].isalpha() and len(words[0]) >= 4:
-            cand_brand = words[0].capitalize()
-            if cand_brand.lower() not in PACKAGING_STOPWORDS:
-                if active_ingredient and cand_brand.lower() != active_ingredient.lower():
-                    brand_name = cand_brand
-                    break
+    # Extract distinct brand name if not yet assigned
+    if not brand_name:
+        lines = [line.strip() for line in raw.split("\n") if line.strip()]
+        for line in lines[:5]:
+            words = line.split()
+            if len(words) == 1 and words[0].isalpha() and len(words[0]) >= 4:
+                cand_brand = words[0].capitalize()
+                if cand_brand.lower() not in PACKAGING_STOPWORDS:
+                    if active_ingredient and cand_brand.lower() != active_ingredient.lower():
+                        brand_name = cand_brand
+                        evidence_pieces.append(f"Prominent trade brand candidate: {brand_name}")
+                        break
+
+    # If brand_name matches active_ingredient, avoid redundancy
+    if brand_name and active_ingredient and brand_name.lower() == active_ingredient.lower():
+        brand_name = None
+
+    # Corroboration score calculation
+    # Suffix match alone must NEVER grant HIGH confidence!
+    corroboration_points = 0
+    if strength:
+        corroboration_points += 1
+    if dosage_form:
+        corroboration_points += 1
+    if pharmacopoeia:
+        corroboration_points += 1
+    if has_composition_clause:
+        corroboration_points += 1
+
+    # Confidence assignment
+    if not active_ingredient and not brand_name:
+        confidence = "UNCONFIRMED"
+    elif matched_via_dict:
+        # Known medicine in dictionary
+        if corroboration_points >= 1:
+            confidence = "HIGH"
+        else:
+            confidence = "MEDIUM"
+    elif matched_via_inn_suffix:
+        # Pharmaceutical suffix alone: requires strong corroboration for HIGH
+        if corroboration_points >= 2:
+            confidence = "HIGH"
+        elif corroboration_points == 1:
+            confidence = "MEDIUM"
+        else:
+            confidence = "LOW"
+    else:
+        # Generic title or unclassified match
+        if corroboration_points >= 2:
+            confidence = "MEDIUM"
+        elif corroboration_points == 1:
+            confidence = "LOW"
+        else:
+            confidence = "UNCONFIRMED"
 
     # Build clean targeted retrieval query
     query_parts = []
@@ -175,7 +302,6 @@ def extract_medicine_candidates(ocr_text: str) -> Dict[str, Any]:
     elif brand_name:
         query_parts.append(brand_name)
     else:
-        # Fall back to top non-stopword tokens
         clean_tokens = [t for t in all_tokens if t.lower() not in PACKAGING_STOPWORDS]
         query_parts.extend(clean_tokens[:3])
 
@@ -183,10 +309,6 @@ def extract_medicine_candidates(ocr_text: str) -> Dict[str, Any]:
         query_parts.append(dosage_form)
 
     clean_query = " ".join(query_parts).strip()
-
-    if not active_ingredient and not brand_name:
-        confidence = "UNCONFIRMED"
-
     evidence_summary = "; ".join(evidence_pieces) if evidence_pieces else "Label text parsed."
 
     return {

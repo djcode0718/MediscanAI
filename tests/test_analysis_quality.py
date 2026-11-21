@@ -4,7 +4,7 @@ from app.structured_report import build_structured_report, MEDICINE_KNOWLEDGE_BA
 from app.formatter import build_summary_card
 
 
-def test_medicine_extraction_tofacitinib():
+def test_medicine_extraction_tofacitinib_clean():
     ocr_text = """
     Facitinib
     Tofacitinib Tablets IP 5 mg
@@ -24,6 +24,66 @@ def test_medicine_extraction_tofacitinib():
     assert extracted["pharmacopoeia"] == "IP"
     assert extracted["confidence"] == "HIGH"
     assert "Tofacitinib" in extracted["clean_query"]
+
+
+def test_actual_iphone_tofacitinib_paddle_ocr():
+    """Verify robust extraction on the real iPhone 16 Pro Max PaddleOCR packaging output."""
+    raw_paddle = (
+        "OPALLTAXES MRP.RS.192-E1/10TABS. BAA/ANGVCDITX MFG.DATE:02/2026 BATCHNO.:PBTO26102 "
+        "Oy qugney Facitinib Facauuts PONOUYIN KHROOUK 0 LEACLEE IA Rjou OAOMO -0 facit nib "
+        "Tablets 1P 5mg YUC LM   D ana Corgles, Mankaol G01Mo 2151 2152 Cie r k Pos 2260ANR0 "
+        "A Qu N 216C4 HN 80 MMUU 9Fuk MUEUY Khatead Phala. M. Pos. UOSEL F SE JOU BOPT"
+    )
+    extracted = extract_medicine_candidates(raw_paddle)
+    assert extracted["active_ingredient"] == "Tofacitinib"
+    assert extracted["brand_name"] == "Facitinib"
+    assert extracted["strength"] == "5mg"
+    assert extracted["dosage_form"] == "Tablets"
+    assert extracted["pharmacopoeia"] == "IP"
+    assert extracted["confidence"] == "HIGH"
+
+
+def test_actual_iphone_tofacitinib_vision_ocr():
+    """Verify robust extraction on the real iPhone 16 Pro Max Apple Vision OCR packaging output."""
+    raw_vision = """
+    ight & Talegaon, Teicka-Dindon.-
+    Dist.: Nashik-422,202.
+    Maharashtra.
+    Tofacilinib Tablets IP 5mg
+    mposition:
+    Each fim coated tablet conta
+    Keep al medicine
+    bách-ột children
+    1fg. Lic. No MH004813
+    Manufactured by Precise Biophama Pvt. Ltd.
+    Tricos Dermatologics Pvt. Ltd.
+    Facitinib®
+    BATCH No.:PBT026102
+    MFG. DATE: 02/2026
+    EXPIRY DATE: 01/2028
+    MRP.RS.182-81/10 TABS.
+    """
+    extracted = extract_medicine_candidates(raw_vision)
+    assert extracted["active_ingredient"] == "Tofacitinib"
+    assert extracted["brand_name"] == "Facitinib"
+    assert extracted["strength"] == "5mg"
+    assert extracted["dosage_form"] == "Tablets"
+    assert extracted["pharmacopoeia"] == "IP"
+    assert extracted["confidence"] == "HIGH"
+
+
+def test_confidence_grades_and_unconfirmed():
+    """Verify that suffix match alone does not grant HIGH confidence and unconfirmed works."""
+    # Suffix alone without any packaging features -> LOW
+    low_text = "Clinical trial results mentioning imatinib administration in guidelines."
+    low_res = extract_medicine_candidates(low_text)
+    assert low_res["active_ingredient"] == "Imatinib"
+    assert low_res["confidence"] == "LOW"
+
+    # Ambiguous or non-medical text -> UNCONFIRMED
+    empty_res = extract_medicine_candidates("12345 Random Serial Numbers Only")
+    assert empty_res["confidence"] == "UNCONFIRMED"
+    assert empty_res["active_ingredient"] is None
 
 
 def test_medicine_extraction_riboflavin():

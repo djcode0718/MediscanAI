@@ -249,6 +249,7 @@ def build_structured_report(
         "source_references": source_references,
         "normalized_ocr_text": extracted_medicine.get("clean_query", ""),
         "llm_provider": llm_provider,
+        "assembled_context": [],
     }
 
     return report
