@@ -1,16 +1,33 @@
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 import json
 
-def build_summary_card(user_text: str, ocr_text: str, retrievals: Dict[str, List], llm_output: str) -> Dict[str, Any]:
+def build_summary_card(
+    user_text: str,
+    ocr_text: str,
+    retrievals: Dict[str, List],
+    llm_output: str,
+    structured_report: Optional[Dict[str, Any]] = None
+) -> Dict[str, Any]:
     card = {
         "user_text": user_text,
         "ocr_text": ocr_text,
         "llm_output": llm_output,
         "retrieved": {}
     }
+    if structured_report is not None:
+        card["structured_report"] = structured_report
+
     for idx_name, items in retrievals.items():
         card["retrieved"][idx_name] = []
-        for key, score, obj in items:
+        for item in items:
+            if len(item) == 3:
+                key, score, obj = item
+                score_type = "cross_encoder_logit"
+            elif len(item) >= 4:
+                key, score, obj, score_type = item[:4]
+            else:
+                continue
+
             preview = {}
             data_source = obj.get('chunk', obj) if isinstance(obj, dict) else obj
             if isinstance(data_source, dict):
@@ -19,8 +36,10 @@ def build_summary_card(user_text: str, ocr_text: str, retrievals: Dict[str, List
                         preview[candidate] = data_source[candidate]
             card["retrieved"][idx_name].append({
                 "key": key,
-                "score": score,
-                "preview": preview
+                "score": float(score),
+                "preview": preview,
+                "score_type": score_type,
+                "channel": idx_name
             })
     return card
 

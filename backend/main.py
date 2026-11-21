@@ -411,12 +411,22 @@ async def analyze(
         stage_timings.update(pipeline_inner)
 
         # Extract structured verdict headline
-        llm_out = result.get("card", {}).get("llm_output", "")
+        structured_rep = result.get("structured_report") or result.get("card", {}).get("structured_report")
         verdict_headline = None
-        if llm_out:
-            lines = [line.strip() for line in llm_out.split("\n") if line.strip()]
-            if lines:
-                verdict_headline = lines[0].replace("#", "").replace("*", "").strip()[:500]
+        if structured_rep:
+            med_name = structured_rep.get("medicine_name") or "Medicine"
+            s_state = structured_rep.get("suitability_state", "NOT_ASSESSED")
+            if s_state == "NOT_ASSESSED":
+                verdict_headline = f"{med_name} — Personal suitability not assessed"
+            else:
+                verdict_headline = f"{med_name} — {s_state}"
+
+        if not verdict_headline:
+            llm_out = result.get("card", {}).get("llm_output", "")
+            if llm_out:
+                lines = [line.strip() for line in llm_out.split("\n") if line.strip()]
+                if lines:
+                    verdict_headline = lines[0].replace("#", "").replace("*", "").strip()[:500]
 
         # 8. Persist Analysis Record (Data-Minimized)
         t_persist_start = time.perf_counter()
