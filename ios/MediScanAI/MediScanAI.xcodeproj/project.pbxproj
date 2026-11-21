@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		880000010000000000000001 /* AnalysisReportExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 880000010000000000000002 /* AnalysisReportExporter.swift */; };
+		880000020000000000000001 /* ShareSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 880000020000000000000002 /* ShareSheet.swift */; };
 		28DE881F2E96475AA44F78E6 /* ScanUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67155B83EB7943BB97846029 /* ScanUITests.swift */; };
 		E5B192A53BF04745945E52F5 /* ScanView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE1F55E5C15A4AFDA97BDC51 /* ScanView.swift */; };
 		FFDF4380149E4FEBBA4D361B /* AnalysisResultViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5B4BBA53AAF4173A617709F /* AnalysisResultViewTests.swift */; };
@@ -109,6 +111,8 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		880000010000000000000002 /* AnalysisReportExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnalysisReportExporter.swift; sourceTree = "<group>"; };
+		880000020000000000000002 /* ShareSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareSheet.swift; sourceTree = "<group>"; };
 		67155B83EB7943BB97846029 /* ScanUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanUITests.swift; sourceTree = "<group>"; };
 		DE1F55E5C15A4AFDA97BDC51 /* ScanView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanView.swift; sourceTree = "<group>"; };
 		C5B4BBA53AAF4173A617709F /* AnalysisResultViewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnalysisResultViewTests.swift; sourceTree = "<group>"; };
@@ -324,6 +328,7 @@
 		7D7582DD28EB384FCC3FF145 /* Scan */ = {
 			isa = PBXGroup;
 			children = (
+				880000010000000000000002 /* AnalysisReportExporter.swift */,
 				DE1F55E5C15A4AFDA97BDC51 /* ScanView.swift */,
 				DBDD1831562A412285BA00AF /* AnalysisResultView.swift */,
 				BD0F5689A7AB4B17BCB247F0 /* OCRReviewView.swift */,
@@ -517,6 +522,7 @@
 		DAF46C0FF7483C3B23CCBC35 /* Components */ = {
 			isa = PBXGroup;
 			children = (
+				880000020000000000000002 /* ShareSheet.swift */,
 				FF0C04DFEBB01EF75F5577F4 /* AppButton.swift */,
 				EE6DB8D06DCBE4EB340C5324 /* AppCapsule.swift */,
 				50B3DCE1FA8EF68238760BB2 /* AppCard.swift */,
@@ -700,6 +706,11 @@
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1640;
 				TargetAttributes = {
+					05541ABDE60DEC0ED13F5C1F = {
+						CreatedOnToolsVersion = 16.4;
+						DevelopmentTeam = W7CPPX44ZC;
+						ProvisioningStyle = Automatic;
+					};
 					14BD65D77D412003E7B45619 = {
 						TestTargetID = 05541ABDE60DEC0ED13F5C1F;
 					};
@@ -743,6 +754,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				880000010000000000000001 /* AnalysisReportExporter.swift in Sources */,
+				880000020000000000000001 /* ShareSheet.swift in Sources */,
 				E5B192A53BF04745945E52F5 /* ScanView.swift in Sources */,
 				714731A084B541F290704D41 /* AnalysisResultView.swift in Sources */,
 				839AEE675C6E491FBC7F86FC /* OCRReviewView.swift in Sources */,
@@ -1006,7 +1019,10 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGNING_ALLOWED = NO;
+				"CODE_SIGNING_ALLOWED[sdk=iphoneos*]" = YES;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = W7CPPX44ZC;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MediScanAI/Info.plist;
@@ -1086,7 +1102,10 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGNING_ALLOWED = NO;
+				"CODE_SIGNING_ALLOWED[sdk=iphoneos*]" = YES;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = W7CPPX44ZC;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MediScanAI/Info.plist;

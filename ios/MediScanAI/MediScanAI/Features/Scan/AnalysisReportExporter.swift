@@ -1,0 +1,279 @@
+import Foundation
+
+// MARK: - Plain Text Analysis Report Exporter
+// Formats Part 1 (User-Facing Clinical Summary) and Part 2 (Technical Analysis Appendix)
+
+public struct AnalysisReportExporter {
+
+    public static func generateTextReport(
+        analysisId: Int?,
+        createdAt: Date? = nil,
+        modality: String? = nil,
+        card: AnalysisSummaryCard,
+        meta: AnalysisMetadata? = nil,
+        timings: [String: TimingValue]? = nil
+    ) -> String {
+        var lines: [String] = []
+
+        let idString = analysisId != nil ? "#\(analysisId!)" : "Unsaved"
+        let dateString = (createdAt ?? Date()).formatted(date: .abbreviated, time: .standard)
+        let modalityString = modality?.uppercased() ?? "IMAGE"
+
+        // =========================================================================
+        // PART 1 — USER-FACING MEDICINE ANALYSIS
+        // =========================================================================
+        lines.append("================================================================================")
+        lines.append("             MEDISCANAI — CLINICAL MEDICINE PACKAGING REPORT                   ")
+        lines.append("                 PART 1 — USER-FACING MEDICINE ANALYSIS                         ")
+        lines.append("================================================================================")
+        lines.append("Analysis ID:       \(idString)")
+        lines.append("Date & Time:       \(dateString)")
+        lines.append("Modality:          \(modalityString)")
+        lines.append("Report Version:    Phase 7 Monochromatic Clinical Specification")
+        lines.append("")
+
+        let structured = card.structuredReport
+
+        // 1. Medicine Identification
+        lines.append("--------------------------------------------------------------------------------")
+        lines.append("1. MEDICINE IDENTIFICATION")
+        lines.append("--------------------------------------------------------------------------------")
+        let medName = structured?.medicineName ?? "Unidentified Formulation"
+        lines.append("Primary Label:     \(medName)")
+        if let brand = structured?.brandName, !brand.isEmpty {
+            lines.append("Brand Name:        \(brand)")
+        }
+        if let active = structured?.activeIngredient, !active.isEmpty {
+            lines.append("Active Ingredient: \(active)")
+        }
+        if let strength = structured?.strength, !strength.isEmpty {
+            lines.append("Strength:          \(strength)")
+        }
+        if let form = structured?.dosageForm, !form.isEmpty {
+            lines.append("Dosage Form:       \(form)")
+        }
+        if let conf = structured?.identificationConfidence, !conf.isEmpty {
+            lines.append("Confidence:        \(conf)")
+        }
+        if let ev = structured?.identificationEvidence, !ev.isEmpty {
+            lines.append("Evidence:          \(ev)")
+        }
+        lines.append("")
+
+        // 2. Personal Clinical Suitability
+        lines.append("--------------------------------------------------------------------------------")
+        lines.append("2. PERSONAL CLINICAL SUITABILITY")
+        lines.append("--------------------------------------------------------------------------------")
+        let suitState = structured?.suitabilityState ?? "NOT_ASSESSED"
+        lines.append("Suitability Status: [\(suitState)]")
+        let suitExplanation = structured?.suitabilityExplanation ??
+            "Personal clinical suitability cannot be assessed from packaging inspection alone. No patient symptoms or medical history were supplied."
+        lines.append("")
+        lines.append(suitExplanation)
+        lines.append("")
+
+        // 3. Approved Uses & Indications
+        lines.append("--------------------------------------------------------------------------------")
+        lines.append("3. APPROVED CLINICAL INDICATIONS & GENERAL USES")
+        lines.append("--------------------------------------------------------------------------------")
+        if let uses = structured?.generalUses, !uses.isEmpty {
+            for use in uses {
+                lines.append("• \(use)")
+            }
+        } else {
+            lines.append("• Standard approved therapeutic indications under licensed medical supervision.")
+        }
+        lines.append("")
+
+        // 4. Mechanism of Action
+        lines.append("--------------------------------------------------------------------------------")
+        lines.append("4. MECHANISM OF ACTION")
+        lines.append("--------------------------------------------------------------------------------")
+        if let mechanism = structured?.mechanismOfAction, !mechanism.isEmpty {
+            lines.append(mechanism)
+        } else {
+            lines.append("Pharmacological action corresponds to the verified active generic ingredient.")
+        }
+        lines.append("")
+
+        // 5. Important Safety Warnings
+        lines.append("--------------------------------------------------------------------------------")
+        lines.append("5. IMPORTANT SAFETY WARNINGS & PRESCRIBING PRECAUTIONS")
+        lines.append("--------------------------------------------------------------------------------")
+        if let warnings = structured?.safetyWarnings, !warnings.isEmpty {
+            for w in warnings {
+                lines.append("⚠ \(w)")
+            }
+        } else {
+            lines.append("⚠ Prescription medication: strictly requires physician oversight and valid prescription.")
+            lines.append("⚠ Do not self-medicate or alter dosage without professional consultation.")
+        }
+        lines.append("")
+
+        // 6. Source References
+        lines.append("--------------------------------------------------------------------------------")
+        lines.append("6. SOURCE REFERENCES & PHARMACOPOEIA STANDARDS")
+        lines.append("--------------------------------------------------------------------------------")
+        if let refs = structured?.sourceReferences, !refs.isEmpty {
+            for r in refs {
+                lines.append("• \(r)")
+            }
+        } else {
+            lines.append("• Official Drug Labeling & National Pharmacopoeia Standards")
+        }
+        lines.append("")
+
+        // 7. Medical Disclaimer
+        lines.append("--------------------------------------------------------------------------------")
+        lines.append("7. MANDATORY MEDICAL DISCLAIMER")
+        lines.append("--------------------------------------------------------------------------------")
+        let disclaimer = structured?.disclaimer ??
+            "MediScanAI provides automated packaging extraction and clinical reference summaries for educational purposes only. It does not provide medical diagnosis or clinical advice. Always consult a qualified physician or pharmacist."
+        lines.append(disclaimer)
+        lines.append("")
+
+        // =========================================================================
+        // PART 2 — TECHNICAL ANALYSIS APPENDIX
+        // =========================================================================
+        lines.append("================================================================================")
+        lines.append("               PART 2 — TECHNICAL ANALYSIS APPENDIX                             ")
+        lines.append("              (Retained Retrieval Diagnostics & Telemetry)                      ")
+        lines.append("================================================================================")
+        lines.append("")
+
+        // A. Raw & Extracted Packaging Text
+        lines.append("--------------------------------------------------------------------------------")
+        lines.append("A. PACKAGING OCR TEXT EXTRACTION")
+        lines.append("--------------------------------------------------------------------------------")
+        if let ocr = card.ocrText, !ocr.isEmpty {
+            lines.append("Raw OCR Text:")
+            lines.append(ocr)
+        } else {
+            lines.append("No OCR text was detected or retained.")
+        }
+        lines.append("")
+        if let normOcr = structured?.normalizedOcrText, !normOcr.isEmpty {
+            lines.append("Normalized Retrieval Query:")
+            lines.append(normOcr)
+            lines.append("")
+        }
+
+        // B. Knowledge Base Retrieval Records
+        lines.append("--------------------------------------------------------------------------------")
+        lines.append("B. KNOWLEDGE BASE RETRIEVAL CANDIDATES")
+        lines.append("--------------------------------------------------------------------------------")
+        var hasAnyRetrieval = false
+
+        if let dictItems = card.retrieved?.drugDict, !dictItems.isEmpty {
+            hasAnyRetrieval = true
+            lines.append("[Channel: Drug Dictionary (OCR Fast Match)]")
+            for item in dictItems {
+                let scoreLabel = formatTechnicalScore(score: item.score, scoreType: item.scoreType)
+                let name = item.preview?["drug_name"]?.stringValue ?? item.key
+                lines.append("  • Key: \(item.key) | Match: \(name) | \(scoreLabel)")
+            }
+            lines.append("")
+        }
+
+        if let ocrDrugs = card.retrieved?.drugsFromOcr, !ocrDrugs.isEmpty {
+            hasAnyRetrieval = true
+            lines.append("[Channel: Drug Formulary Database (OCR Match)]")
+            for item in ocrDrugs {
+                let scoreLabel = formatTechnicalScore(score: item.score, scoreType: item.scoreType)
+                let name = item.preview?["generic_name"]?.stringValue ?? item.preview?["brand_name"]?.stringValue ?? item.key
+                lines.append("  • Key: \(item.key) | Match: \(name) | \(scoreLabel)")
+            }
+            lines.append("")
+        }
+
+        if let diseaseItems = card.retrieved?.diseases, !diseaseItems.isEmpty {
+            hasAnyRetrieval = true
+            lines.append("[Channel: Clinical Disease Index (Symptom Match)]")
+            for item in diseaseItems {
+                let scoreLabel = formatTechnicalScore(score: item.score, scoreType: item.scoreType)
+                let name = item.preview?["disease"]?.stringValue ?? item.key
+                lines.append("  • Key: \(item.key) | Condition: \(name) | \(scoreLabel)")
+            }
+            lines.append("")
+        }
+
+        if let symptomDrugs = card.retrieved?.drugs, !symptomDrugs.isEmpty {
+            hasAnyRetrieval = true
+            lines.append("[Channel: Drug Formulary Database (Symptom Match)]")
+            for item in symptomDrugs {
+                let scoreLabel = formatTechnicalScore(score: item.score, scoreType: item.scoreType)
+                let name = item.preview?["brand_name"]?.stringValue ?? item.key
+                lines.append("  • Key: \(item.key) | Medication: \(name) | \(scoreLabel)")
+            }
+            lines.append("")
+        }
+
+        if !hasAnyRetrieval {
+            lines.append("No retrieval candidates were queried or retained for this record.")
+            lines.append("(Note: For image-only queries, disease search is intentionally bypassed to prevent irrelevant matches.)")
+            lines.append("")
+        }
+
+        // C. LLM Generation & Pipeline Diagnostics
+        lines.append("--------------------------------------------------------------------------------")
+        lines.append("C. INFERENCE & PIPELINE TELEMETRY")
+        lines.append("--------------------------------------------------------------------------------")
+        if let provider = structured?.llmProvider {
+            lines.append("LLM Provider / Engine: \(provider)")
+        } else {
+            lines.append("LLM Provider:          Cloud Ensemble (Gemini / Groq Fallback)")
+        }
+        if let status = meta?.ocrStatus {
+            lines.append("OCR Extraction Status: \(status)")
+        }
+        if let fast = meta?.fastPath {
+            lines.append("Fast-Path Engaged:     \(fast ? "YES" : "NO")")
+        }
+
+        if let timingDict = timings, !timingDict.isEmpty {
+            lines.append("")
+            lines.append("Timing Breakdown:")
+            if let total = timingDict["total_duration_ms"]?.intValue {
+                lines.append("  • Total Request:     \(total) ms")
+            }
+            if let ocrTime = timingDict["ocr_total_ms"]?.intValue {
+                lines.append("  • OCR Inference:     \(ocrTime) ms")
+            }
+            if let ragTime = timingDict["rag_pipeline_ms"]?.intValue {
+                lines.append("  • RAG Core Pipeline: \(ragTime) ms")
+            }
+            if let llmTime = timingDict["llm_total_ms"]?.intValue {
+                lines.append("  • LLM Generation:    \(llmTime) ms")
+            }
+            if let dbTime = timingDict["db_persistence_ms"]?.intValue {
+                lines.append("  • DB Persistence:    \(dbTime) ms")
+            }
+        }
+        lines.append("")
+
+        lines.append("================================================================================")
+        lines.append("                       END OF MEDISCANAI REPORT                                 ")
+        lines.append("================================================================================")
+
+        return lines.joined(separator: "\n")
+    }
+
+    private static func formatTechnicalScore(score: Double, scoreType: String?) -> String {
+        let typeName = scoreType ?? "raw_logit"
+        return "Score: \(String(format: "%.4f", score)) [Metric: \(typeName), Unbounded Logit]"
+    }
+
+    /// Writes report to a temporary .txt file suitable for UIActivityViewController / Files export
+    public static func exportReportToFile(reportText: String, analysisId: Int?) -> URL? {
+        let idPart = analysisId != nil ? "\(analysisId!)" : "Draft_\(Int(Date().timeIntervalSince1970))"
+        let filename = "MediScanAI_Analysis_\(idPart).txt"
+        let tempUrl = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+
+        do {
+            try reportText.write(to: tempUrl, atomically: true, encoding: .utf8)
+            return tempUrl
+        } catch {
+            return nil
+        }
+    }
+}

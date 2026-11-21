@@ -94,11 +94,105 @@ public struct RetrievedItem: Codable, Equatable {
     public let key: String
     public let score: Double
     public let preview: [String: PreviewValue]?
+    public let scoreType: String?
+    public let channel: String?
 
-    public init(key: String, score: Double, preview: [String: PreviewValue]? = nil) {
+    public init(
+        key: String,
+        score: Double,
+        preview: [String: PreviewValue]? = nil,
+        scoreType: String? = nil,
+        channel: String? = nil
+    ) {
         self.key = key
         self.score = score
         self.preview = preview
+        self.scoreType = scoreType
+        self.channel = channel
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case key
+        case score
+        case preview
+        case scoreType = "score_type"
+        case channel
+    }
+}
+
+// MARK: - Structured Analysis Report
+
+public struct StructuredAnalysisReport: Codable, Equatable {
+    public let medicineName: String?
+    public let brandName: String?
+    public let activeIngredient: String?
+    public let strength: String?
+    public let dosageForm: String?
+    public let identificationConfidence: String?
+    public let identificationEvidence: String?
+    public let generalUses: [String]?
+    public let mechanismOfAction: String?
+    public let safetyWarnings: [String]?
+    public let suitabilityState: String?
+    public let suitabilityExplanation: String?
+    public let disclaimer: String?
+    public let sourceReferences: [String]?
+    public let normalizedOcrText: String?
+    public let llmProvider: String?
+
+    public init(
+        medicineName: String? = nil,
+        brandName: String? = nil,
+        activeIngredient: String? = nil,
+        strength: String? = nil,
+        dosageForm: String? = nil,
+        identificationConfidence: String? = nil,
+        identificationEvidence: String? = nil,
+        generalUses: [String]? = nil,
+        mechanismOfAction: String? = nil,
+        safetyWarnings: [String]? = nil,
+        suitabilityState: String? = nil,
+        suitabilityExplanation: String? = nil,
+        disclaimer: String? = nil,
+        sourceReferences: [String]? = nil,
+        normalizedOcrText: String? = nil,
+        llmProvider: String? = nil
+    ) {
+        self.medicineName = medicineName
+        self.brandName = brandName
+        self.activeIngredient = activeIngredient
+        self.strength = strength
+        self.dosageForm = dosageForm
+        self.identificationConfidence = identificationConfidence
+        self.identificationEvidence = identificationEvidence
+        self.generalUses = generalUses
+        self.mechanismOfAction = mechanismOfAction
+        self.safetyWarnings = safetyWarnings
+        self.suitabilityState = suitabilityState
+        self.suitabilityExplanation = suitabilityExplanation
+        self.disclaimer = disclaimer
+        self.sourceReferences = sourceReferences
+        self.normalizedOcrText = normalizedOcrText
+        self.llmProvider = llmProvider
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case medicineName = "medicine_name"
+        case brandName = "brand_name"
+        case activeIngredient = "active_ingredient"
+        case strength
+        case dosageForm = "dosage_form"
+        case identificationConfidence = "identification_confidence"
+        case identificationEvidence = "identification_evidence"
+        case generalUses = "general_uses"
+        case mechanismOfAction = "mechanism_of_action"
+        case safetyWarnings = "safety_warnings"
+        case suitabilityState = "suitability_state"
+        case suitabilityExplanation = "suitability_explanation"
+        case disclaimer
+        case sourceReferences = "source_references"
+        case normalizedOcrText = "normalized_ocr_text"
+        case llmProvider = "llm_provider"
     }
 }
 
@@ -145,17 +239,20 @@ public struct AnalysisSummaryCard: Codable, Equatable {
     public let ocrText: String?
     public let llmOutput: String?
     public let retrieved: RetrievedEntities?
+    public let structuredReport: StructuredAnalysisReport?
 
     public init(
         userText: String? = nil,
         ocrText: String? = nil,
         llmOutput: String? = nil,
-        retrieved: RetrievedEntities? = nil
+        retrieved: RetrievedEntities? = nil,
+        structuredReport: StructuredAnalysisReport? = nil
     ) {
         self.userText = userText
         self.ocrText = ocrText
         self.llmOutput = llmOutput
         self.retrieved = retrieved
+        self.structuredReport = structuredReport
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -163,6 +260,7 @@ public struct AnalysisSummaryCard: Codable, Equatable {
         case ocrText = "ocr_text"
         case llmOutput = "llm_output"
         case retrieved
+        case structuredReport = "structured_report"
     }
 }
 
@@ -205,17 +303,20 @@ public struct AnalysisResultResponse: Codable, Equatable {
     public let meta: AnalysisMetadata?
     public let analysisId: Int?
     public let timings: [String: TimingValue]?
+    public let structuredReport: StructuredAnalysisReport?
 
     public init(
         card: AnalysisSummaryCard,
         meta: AnalysisMetadata? = nil,
         analysisId: Int? = nil,
-        timings: [String: TimingValue]? = nil
+        timings: [String: TimingValue]? = nil,
+        structuredReport: StructuredAnalysisReport? = nil
     ) {
         self.card = card
         self.meta = meta
         self.analysisId = analysisId
         self.timings = timings
+        self.structuredReport = structuredReport ?? card.structuredReport
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -223,6 +324,7 @@ public struct AnalysisResultResponse: Codable, Equatable {
         case meta
         case analysisId = "analysis_id"
         case timings
+        case structuredReport = "structured_report"
     }
 }
 
@@ -331,5 +433,19 @@ public struct AnalysisDeleteResponse: Codable, Equatable {
     public init(status: String = "deleted", id: Int) {
         self.status = status
         self.id = id
+    }
+}
+
+// MARK: - Convenience conversion from persisted AnalysisDetailResponse
+
+extension AnalysisResultResponse {
+    public init(from detail: AnalysisDetailResponse) {
+        self.init(
+            card: detail.summaryCard,
+            meta: AnalysisMetadata(ocrStatus: "SUCCESS"),
+            analysisId: detail.id,
+            timings: detail.processingDurationMs != nil ? ["total_duration_ms": .integer(detail.processingDurationMs!)] : nil,
+            structuredReport: detail.summaryCard.structuredReport
+        )
     }
 }

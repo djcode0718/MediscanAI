@@ -1,16 +1,52 @@
 import SwiftUI
 
-// MARK: - Analysis Detail Placeholder Sheet (NAV-04)
+// MARK: - Analysis Detail Sheet (Phase 7 Shared Report Renderer & Export)
 
 public struct AnalysisDetailPlaceholderSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppEnvironment.self) private var appEnvironment: AppEnvironment?
+
     public let item: AnalysisListItem
+
+    @State private var detail: AnalysisDetailResponse? = nil
+    @State private var isLoading: Bool = true
+    @State private var errorMessage: String? = nil
 
     public init(item: AnalysisListItem) {
         self.item = item
     }
 
+    @ViewBuilder
     public var body: some View {
+        if let detail = detail {
+            // Shared report renderer with native sections and TXT export
+            AnalysisResultView(
+                result: AnalysisResultResponse(from: detail),
+                onDismiss: { dismiss() }
+            )
+            .accessibilityIdentifier("AnalysisDetailPlaceholderSheet")
+        } else if isLoading {
+            ZStack {
+                AppColors.background
+                    .ignoresSafeArea()
+
+                AppStageLoadingView(stageText: "Loading clinical report...")
+            }
+            .task {
+                await fetchDetail()
+            }
+            .accessibilityIdentifier("AnalysisDetailPlaceholderSheet")
+        } else {
+            // Fallback card if detail fetch fails
+            fallbackView
+                .task {
+                    await fetchDetail()
+                }
+                .accessibilityIdentifier("AnalysisDetailPlaceholderSheet")
+        }
+    }
+
+    private var fallbackView: some View {
         NavigationStack {
             ZStack {
                 AppColors.background
@@ -40,52 +76,20 @@ public struct AnalysisDetailPlaceholderSheet: View {
                                 AppDivider()
 
                                 if let verdict = item.verdict {
-                                    HStack {
-                                        Text("Clinical Verdict")
-                                            .font(.appSubheadline)
-                                            .foregroundColor(AppColors.textSecondary)
-                                        Spacer()
-                                        Text(verdict.capitalized)
-                                            .font(.appSubheadline)
-                                            .fontWeight(.semibold)
-                                            .foregroundColor(AppColors.textPrimary)
-                                    }
-                                }
-
-                                HStack {
-                                    Text("Recorded Date")
+                                    Text(verdict)
                                         .font(.appSubheadline)
-                                        .foregroundColor(AppColors.textSecondary)
-                                    Spacer()
-                                    Text(item.createdAt.formatted(date: .abbreviated, time: .shortened))
-                                        .font(.appFootnote)
-                                        .foregroundColor(AppColors.textTertiary)
+                                        .foregroundColor(AppColors.textPrimary)
                                 }
 
-                                if let duration = item.processingDurationMs {
-                                    HStack {
-                                        Text("Inference Latency")
-                                            .font(.appSubheadline)
-                                            .foregroundColor(AppColors.textSecondary)
-                                        Spacer()
-                                        Text("\(duration) ms")
-                                            .font(.appFootnote)
-                                            .monospacedDigit()
-                                            .foregroundColor(AppColors.textTertiary)
-                                    }
+                                if let error = errorMessage {
+                                    Text(error)
+                                        .font(.appCaption1)
+                                        .foregroundColor(AppColors.statusWarning)
                                 }
                             }
                         }
-
-                        NoticeBanner(
-                            variant: .disclaimer,
-                            title: "Comprehensive Report Placeholder",
-                            message: "Detailed multimodal OCR overlays, RAG drug interaction citations, and safety warnings will be activated in Phase 9."
-                        )
-
-                        Spacer()
                     }
-                    .padding(AppSpacing.extraLarge)
+                    .padding(AppSpacing.standard)
                 }
             }
             .navigationTitle("Analysis Record")
@@ -100,6 +104,25 @@ public struct AnalysisDetailPlaceholderSheet: View {
                 }
             }
         }
-        .accessibilityIdentifier("AnalysisDetailPlaceholderSheet")
+    }
+
+    private func fetchDetail() async {
+        guard let client = appEnvironment?.networkClient else {
+            // Environment not available (e.g. preview)
+            self.isLoading = false
+            return
+        }
+
+        do {
+            let res = try await client.send(
+                endpoint: .analysisDetail(id: item.id),
+                responseType: AnalysisDetailResponse.self
+            )
+            self.detail = res
+            self.isLoading = false
+        } catch {
+            self.errorMessage = "Could not load full analysis details."
+            self.isLoading = false
+        }
     }
 }

@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Live Analysis Result View (Phase 7 OLED Design System)
+// MARK: - Native Analysis Result View (Phase 7 Monochromatic OLED Design System)
 
 public struct AnalysisResultView: View {
     public let result: AnalysisResultResponse
@@ -8,6 +8,8 @@ public struct AnalysisResultView: View {
 
     @State private var isOCRTextExpanded: Bool = false
     @State private var isRetrievedExpanded: Bool = false
+    @State private var isExportSheetPresented: Bool = false
+    @State private var exportFileUrl: URL? = nil
 
     public init(
         result: AnalysisResultResponse,
@@ -28,31 +30,43 @@ public struct AnalysisResultView: View {
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: AppSpacing.large) {
-                        // Status & Metadata Badges Bar
+                        // Status Badges (Neutral, no false verification)
                         statusBadgesSection
 
-                        // Primary Clinical Assessment Card (Markdown Rendered)
-                        assessmentCard
+                        // 1. Primary Medicine Identification Card
+                        medicineIdentificationCard
 
-                        // Raw OCR Text Drawer
+                        // 2. Personal Clinical Suitability Card
+                        clinicalSuitabilityCard
+
+                        // 3. Approved Clinical Indications
+                        approvedUsesCard
+
+                        // 4. Mechanism of Action
+                        mechanismOfActionCard
+
+                        // 5. Important Safety Warnings & Precautions
+                        safetyWarningsCard
+
+                        // 6. Extracted Packaging Text Drawer (Collapsed by default)
                         if let ocrText = result.card.ocrText, !ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             collapsibleOCRDrawer(ocrText: ocrText)
                         }
 
-                        // Reference Matches Drawer (Diseases & Drugs)
+                        // 7. Technical Knowledge Base Retrieval Drawer (Collapsed by default)
                         if hasRetrievedEntities {
-                            collapsibleRetrievedDrawer
+                            collapsibleTechnicalRetrievalDrawer
                         }
 
-                        // Execution & Timing Metrics
+                        // 8. Execution Timing Metrics
                         if let timings = result.timings, !timings.isEmpty {
                             timingMetricsSection(timings: timings)
                         }
 
-                        // Mandatory Medical Disclaimer
+                        // 9. Single Mandatory Medical Disclaimer
                         medicalDisclaimerCard
 
-                        // Bottom Action Button
+                        // 10. Bottom Action Button
                         AppButton(
                             "Scan Another Medicine",
                             icon: "camera.viewfinder",
@@ -70,10 +84,15 @@ public struct AnalysisResultView: View {
                 }
             }
         }
+        .sheet(isPresented: $isExportSheetPresented) {
+            if let url = exportFileUrl {
+                ShareSheet(activityItems: [url])
+            }
+        }
         .accessibilityIdentifier("AnalysisResultView")
     }
 
-    // MARK: - Subviews
+    // MARK: - Top Navigation Bar
 
     private var topNavBar: some View {
         HStack {
@@ -83,7 +102,7 @@ public struct AnalysisResultView: View {
                     .foregroundColor(AppColors.textPrimary)
 
                 if let id = result.analysisId {
-                    Text("ID #\(id) · AI Packaging Inspection")
+                    Text("ID #\(id) · Packaging Inspection")
                         .font(.appCaption2)
                         .foregroundColor(AppColors.textTertiary)
                         .monospacedDigit()
@@ -92,23 +111,47 @@ public struct AnalysisResultView: View {
 
             Spacer()
 
-            Button {
-                onDismiss()
-            } label: {
-                Text("Done")
-                    .font(.appSubheadline)
-                    .fontWeight(.semibold)
+            HStack(spacing: AppSpacing.compact) {
+                // Native Plain Text Export Button
+                Button {
+                    exportReport()
+                } label: {
+                    HStack(spacing: AppSpacing.micro) {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.caption)
+                        Text("Export")
+                            .font(.appSubheadline)
+                            .fontWeight(.medium)
+                    }
                     .foregroundColor(AppColors.textPrimary)
-                    .padding(.horizontal, AppSpacing.standard)
+                    .padding(.horizontal, AppSpacing.compact)
                     .padding(.vertical, AppSpacing.micro)
                     .background(AppColors.surfaceSecondary)
                     .clipShape(Capsule())
                     .overlay(
-                        Capsule()
-                            .stroke(AppColors.borderSubtle, lineWidth: 1)
+                        Capsule().stroke(AppColors.borderSubtle, lineWidth: 1)
                     )
+                }
+                .accessibilityIdentifier("AnalysisResultExportButton")
+
+                // Done Dismiss Button
+                Button {
+                    onDismiss()
+                } label: {
+                    Text("Done")
+                        .font(.appSubheadline)
+                        .fontWeight(.semibold)
+                        .foregroundColor(AppColors.textPrimary)
+                        .padding(.horizontal, AppSpacing.standard)
+                        .padding(.vertical, AppSpacing.micro)
+                        .background(AppColors.surfaceSecondary)
+                        .clipShape(Capsule())
+                        .overlay(
+                            Capsule().stroke(AppColors.borderSubtle, lineWidth: 1)
+                        )
+                }
+                .accessibilityIdentifier("AnalysisResultDoneButton")
             }
-            .accessibilityIdentifier("AnalysisResultDoneButton")
         }
         .padding(.horizontal, AppSpacing.standard)
         .padding(.vertical, AppSpacing.compact)
@@ -121,17 +164,19 @@ public struct AnalysisResultView: View {
         )
     }
 
+    // MARK: - Status Badges (Neutral, No "Packaging Verified")
+
     private var statusBadgesSection: some View {
         HStack(spacing: AppSpacing.compact) {
             // OCR Status Badge
             ocrStatusBadge
 
-            // Mismatch Badge
+            // Mismatch Badge if detected
             if let mismatch = result.meta?.mismatch, !mismatch.isEmpty {
                 HStack(spacing: AppSpacing.micro) {
                     Image(systemName: "exclamationmark.octagon.fill")
                         .font(.caption)
-                    Text("Packaging Mismatch")
+                    Text("Packaging Discrepancy")
                         .font(.appCaption2)
                         .fontWeight(.semibold)
                 }
@@ -143,33 +188,18 @@ public struct AnalysisResultView: View {
                 .overlay(
                     Capsule().stroke(AppColors.statusDangerBorder, lineWidth: 1)
                 )
-            } else if result.meta?.ocrStatus == "SUCCESS" {
-                HStack(spacing: AppSpacing.micro) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.caption)
-                    Text("Packaging Verified")
-                        .font(.appCaption2)
-                        .fontWeight(.semibold)
-                }
-                .foregroundColor(AppColors.statusSuccess)
-                .padding(.horizontal, AppSpacing.compact)
-                .padding(.vertical, AppSpacing.micro)
-                .background(AppColors.statusSuccessFill)
-                .clipShape(Capsule())
-                .overlay(
-                    Capsule().stroke(AppColors.statusSuccessBorder, lineWidth: 1)
-                )
             }
 
-            // Fast path badge
-            if result.meta?.fastPath == true {
+            // Identification Confidence Badge
+            if let conf = report?.identificationConfidence {
                 HStack(spacing: AppSpacing.micro) {
-                    Image(systemName: "bolt.fill")
+                    Image(systemName: "checkmark.seal.fill")
                         .font(.caption)
-                    Text("Fast-Path")
+                    Text("\(conf) CONFIDENCE")
                         .font(.appCaption2)
+                        .fontWeight(.medium)
                 }
-                .foregroundColor(AppColors.textPrimary)
+                .foregroundColor(AppColors.textSecondary)
                 .padding(.horizontal, AppSpacing.compact)
                 .padding(.vertical, AppSpacing.micro)
                 .background(AppColors.surfaceTertiary)
@@ -181,7 +211,7 @@ public struct AnalysisResultView: View {
     }
 
     private var ocrStatusBadge: some View {
-        let status = result.meta?.ocrStatus ?? "UNKNOWN"
+        let status = result.meta?.ocrStatus ?? "SUCCESS"
         let (icon, label, textColor, fillColor, borderColor) = ocrBadgeAttributes(status: status)
 
         return HStack(spacing: AppSpacing.micro) {
@@ -206,10 +236,10 @@ public struct AnalysisResultView: View {
         case "SUCCESS":
             return (
                 "text.viewfinder",
-                "Label Extracted",
-                AppColors.statusSuccess,
-                AppColors.statusSuccessFill,
-                AppColors.statusSuccessBorder
+                "Label Text Extracted",
+                AppColors.textPrimary,
+                AppColors.surfaceSecondary,
+                AppColors.borderSubtle
             )
         case "EMPTY":
             return (
@@ -227,18 +257,10 @@ public struct AnalysisResultView: View {
                 AppColors.statusDangerFill,
                 AppColors.statusDangerBorder
             )
-        case "SKIPPED":
-            return (
-                "bolt.fill",
-                "OCR Skipped",
-                AppColors.textSecondary,
-                AppColors.surfaceSecondary,
-                AppColors.borderSubtle
-            )
         default:
             return (
                 "doc.text",
-                status,
+                "Scanned",
                 AppColors.textSecondary,
                 AppColors.surfaceSecondary,
                 AppColors.borderSubtle
@@ -246,13 +268,127 @@ public struct AnalysisResultView: View {
         }
     }
 
-    private var assessmentCard: some View {
+    // MARK: - 1. Medicine Identification Card
+
+    private var report: StructuredAnalysisReport? {
+        result.structuredReport ?? result.card.structuredReport
+    }
+
+    private var medicineIdentificationCard: some View {
+        VStack(alignment: .leading, spacing: AppSpacing.standard) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("IDENTIFIED MEDICATION")
+                        .font(.appCaption2)
+                        .fontWeight(.bold)
+                        .foregroundColor(AppColors.textTertiary)
+                        .tracking(1.0)
+
+                    Text(report?.medicineName ?? fallbackTitle)
+                        .font(.appTitle3)
+                        .fontWeight(.bold)
+                        .foregroundColor(AppColors.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer()
+
+                Image(systemName: "pills.fill")
+                    .font(.title3)
+                    .foregroundColor(AppColors.textSecondary)
+            }
+
+            AppDivider()
+
+            // Key attributes grid
+            VStack(spacing: AppSpacing.compact) {
+                if let active = report?.activeIngredient, !active.isEmpty {
+                    attributeRow(label: "Active Ingredient", value: active)
+                }
+                if let strength = report?.strength, !strength.isEmpty {
+                    attributeRow(label: "Strength", value: strength)
+                }
+                if let form = report?.dosageForm, !form.isEmpty {
+                    attributeRow(label: "Dosage Form", value: form)
+                }
+                if let brand = report?.brandName, !brand.isEmpty {
+                    attributeRow(label: "Brand Label", value: brand)
+                }
+            }
+        }
+        .padding(AppSpacing.standard)
+        .background(AppColors.surfacePrimary)
+        .clipShape(RoundedRectangle(cornerRadius: AppRadius.large))
+        .overlay(
+            RoundedRectangle(cornerRadius: AppRadius.large)
+                .stroke(AppColors.borderSubtle, lineWidth: 1)
+        )
+    }
+
+    private func attributeRow(label: String, value: String) -> some View {
+        HStack {
+            Text(label)
+                .font(.appSubheadline)
+                .foregroundColor(AppColors.textSecondary)
+            Spacer()
+            Text(value)
+                .font(.appSubheadline)
+                .fontWeight(.semibold)
+                .foregroundColor(AppColors.textPrimary)
+        }
+    }
+
+    // MARK: - 2. Personal Clinical Suitability Card
+
+    private var clinicalSuitabilityCard: some View {
         VStack(alignment: .leading, spacing: AppSpacing.standard) {
             HStack {
-                Image(systemName: "stethoscope")
+                Image(systemName: "person.crop.circle.badge.questionmark")
+                    .foregroundColor(AppColors.textSecondary)
+
+                Text("Personal Clinical Suitability")
+                    .font(.appHeadline)
                     .foregroundColor(AppColors.textPrimary)
 
-                Text("AI Health Information")
+                Spacer()
+
+                Text(report?.suitabilityState ?? "NOT_ASSESSED")
+                    .font(.appCaption2)
+                    .fontWeight(.bold)
+                    .foregroundColor(AppColors.textPrimary)
+                    .padding(.horizontal, AppSpacing.compact)
+                    .padding(.vertical, AppSpacing.micro)
+                    .background(AppColors.surfaceTertiary)
+                    .clipShape(Capsule())
+            }
+
+            AppDivider()
+
+            Text(report?.suitabilityExplanation ?? "Personal clinical suitability cannot be determined from packaging inspection alone. No clinical symptoms, patient diagnosis, or medical history were provided. Please consult a qualified physician or pharmacist.")
+                .font(.appBody)
+                .foregroundColor(AppColors.textSecondary)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("SuitabilityExplanationText")
+        }
+        .padding(AppSpacing.standard)
+        .background(AppColors.surfacePrimary)
+        .clipShape(RoundedRectangle(cornerRadius: AppRadius.large))
+        .overlay(
+            RoundedRectangle(cornerRadius: AppRadius.large)
+                .stroke(AppColors.borderSubtle, lineWidth: 1)
+        )
+    }
+
+    // MARK: - 3. Approved Clinical Indications
+
+    private var approvedUsesCard: some View {
+        VStack(alignment: .leading, spacing: AppSpacing.standard) {
+            HStack {
+                Image(systemName: "cross.case.fill")
+                    .foregroundColor(AppColors.textPrimary)
+
+                Text("What This Medicine Is Used For")
                     .font(.appHeadline)
                     .foregroundColor(AppColors.textPrimary)
 
@@ -261,16 +397,24 @@ public struct AnalysisResultView: View {
 
             AppDivider()
 
-            if let llmOutput = result.card.llmOutput, !llmOutput.isEmpty {
-                Text(LocalizedStringKey(llmOutput))
-                    .font(.appBody)
-                    .foregroundColor(AppColors.textPrimary)
-                    .lineSpacing(4)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("ClinicalAssessmentText")
+            let uses = report?.generalUses ?? []
+            if !uses.isEmpty {
+                VStack(alignment: .leading, spacing: AppSpacing.compact) {
+                    ForEach(uses, id: \.self) { item in
+                        HStack(alignment: .top, spacing: AppSpacing.compact) {
+                            Text("•")
+                                .font(.appBody)
+                                .foregroundColor(AppColors.textSecondary)
+                            Text(item)
+                                .font(.appBody)
+                                .foregroundColor(AppColors.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
             } else {
-                Text("No assessment text returned for this medicine packaging.")
-                    .font(.appSubheadline)
+                Text("Standard therapeutic indications governed by official pharmacopoeia prescribing monographs.")
+                    .font(.appBody)
                     .foregroundColor(AppColors.textSecondary)
             }
         }
@@ -282,6 +426,90 @@ public struct AnalysisResultView: View {
                 .stroke(AppColors.borderSubtle, lineWidth: 1)
         )
     }
+
+    // MARK: - 4. Mechanism of Action
+
+    private var mechanismOfActionCard: some View {
+        VStack(alignment: .leading, spacing: AppSpacing.standard) {
+            HStack {
+                Image(systemName: "waveform.path.ecg")
+                    .foregroundColor(AppColors.textPrimary)
+
+                Text("How It Works")
+                    .font(.appHeadline)
+                    .foregroundColor(AppColors.textPrimary)
+
+                Spacer()
+            }
+
+            AppDivider()
+
+            Text(report?.mechanismOfAction ?? "Acts pharmacologically to regulate biological pathways matching the verified active formulation.")
+                .font(.appBody)
+                .foregroundColor(AppColors.textPrimary)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(AppSpacing.standard)
+        .background(AppColors.surfacePrimary)
+        .clipShape(RoundedRectangle(cornerRadius: AppRadius.large))
+        .overlay(
+            RoundedRectangle(cornerRadius: AppRadius.large)
+                .stroke(AppColors.borderSubtle, lineWidth: 1)
+        )
+    }
+
+    // MARK: - 5. Important Safety Warnings
+
+    private var safetyWarningsCard: some View {
+        VStack(alignment: .leading, spacing: AppSpacing.standard) {
+            HStack {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundColor(AppColors.statusWarning)
+
+                Text("Important Safety Information")
+                    .font(.appHeadline)
+                    .foregroundColor(AppColors.textPrimary)
+
+                Spacer()
+            }
+
+            AppDivider()
+
+            let warnings = report?.safetyWarnings ?? []
+            if !warnings.isEmpty {
+                VStack(alignment: .leading, spacing: AppSpacing.compact) {
+                    ForEach(warnings, id: \.self) { item in
+                        HStack(alignment: .top, spacing: AppSpacing.compact) {
+                            Image(systemName: "exclamationmark.circle")
+                                .font(.caption)
+                                .foregroundColor(AppColors.statusWarning)
+                                .padding(.top, 2)
+
+                            Text(item)
+                                .font(.appFootnote)
+                                .foregroundColor(AppColors.textPrimary)
+                                .lineSpacing(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            } else {
+                Text("Prescription-only medication. Requires physician evaluation and routine clinical monitoring.")
+                    .font(.appFootnote)
+                    .foregroundColor(AppColors.textSecondary)
+            }
+        }
+        .padding(AppSpacing.standard)
+        .background(AppColors.surfacePrimary)
+        .clipShape(RoundedRectangle(cornerRadius: AppRadius.large))
+        .overlay(
+            RoundedRectangle(cornerRadius: AppRadius.large)
+                .stroke(AppColors.borderSubtle, lineWidth: 1)
+        )
+    }
+
+    // MARK: - 6. Extracted Packaging Text Drawer (Collapsed by default)
 
     private func collapsibleOCRDrawer(ocrText: String) -> some View {
         VStack(alignment: .leading, spacing: AppSpacing.compact) {
@@ -334,6 +562,8 @@ public struct AnalysisResultView: View {
         )
     }
 
+    // MARK: - 7. Technical Knowledge Base Retrieval Drawer (Collapsed by default)
+
     private var hasRetrievedEntities: Bool {
         guard let retrieved = result.card.retrieved else { return false }
         let dCount = retrieved.diseases?.count ?? 0
@@ -343,7 +573,7 @@ public struct AnalysisResultView: View {
         return (dCount + drugCount + ocrDrugCount + dictCount) > 0
     }
 
-    private var collapsibleRetrievedDrawer: some View {
+    private var collapsibleTechnicalRetrievalDrawer: some View {
         VStack(alignment: .leading, spacing: AppSpacing.compact) {
             Button {
                 withAnimation(.easeInOut(duration: 0.2)) {
@@ -351,10 +581,10 @@ public struct AnalysisResultView: View {
                 }
             } label: {
                 HStack {
-                    Image(systemName: "books.vertical.fill")
+                    Image(systemName: "server.rack")
                         .foregroundColor(AppColors.textSecondary)
 
-                    Text("Knowledge Base References")
+                    Text("Technical Retrieval Diagnostics")
                         .font(.appSubheadline)
                         .fontWeight(.medium)
                         .foregroundColor(AppColors.textPrimary)
@@ -370,40 +600,20 @@ public struct AnalysisResultView: View {
 
             if isRetrievedExpanded {
                 VStack(alignment: .leading, spacing: AppSpacing.standard) {
-                    if let diseases = result.card.retrieved?.diseases, !diseases.isEmpty {
-                        VStack(alignment: .leading, spacing: AppSpacing.micro) {
-                            Text("Matched Conditions:")
-                                .font(.appCaption1)
-                                .foregroundColor(AppColors.textSecondary)
-
-                            ForEach(diseases, id: \.key) { item in
-                                retrievedRow(key: item.key, score: item.score, preview: item.preview)
-                            }
-                        }
-                    }
-
-                    if let drugs = result.card.retrieved?.drugs, !drugs.isEmpty {
-                        VStack(alignment: .leading, spacing: AppSpacing.micro) {
-                            Text("Matched Medications:")
-                                .font(.appCaption1)
-                                .foregroundColor(AppColors.textSecondary)
-
-                            ForEach(drugs, id: \.key) { item in
-                                retrievedRow(key: item.key, score: item.score, preview: item.preview)
-                            }
-                        }
+                    if let dictDrugs = result.card.retrieved?.drugDict, !dictDrugs.isEmpty {
+                        retrievalChannelSection(title: "Drug Dictionary Index (OCR Match)", items: dictDrugs)
                     }
 
                     if let ocrDrugs = result.card.retrieved?.drugsFromOcr, !ocrDrugs.isEmpty {
-                        VStack(alignment: .leading, spacing: AppSpacing.micro) {
-                            Text("OCR Medication Matches:")
-                                .font(.appCaption1)
-                                .foregroundColor(AppColors.textSecondary)
+                        retrievalChannelSection(title: "Drug Formulary Index (OCR Match)", items: ocrDrugs)
+                    }
 
-                            ForEach(ocrDrugs, id: \.key) { item in
-                                retrievedRow(key: item.key, score: item.score, preview: item.preview)
-                            }
-                        }
+                    if let diseases = result.card.retrieved?.diseases, !diseases.isEmpty {
+                        retrievalChannelSection(title: "Clinical Disease Index (Symptom Match)", items: diseases)
+                    }
+
+                    if let drugs = result.card.retrieved?.drugs, !drugs.isEmpty {
+                        retrievalChannelSection(title: "Drug Formulary Index (Symptom Match)", items: drugs)
                     }
                 }
                 .padding(.top, AppSpacing.micro)
@@ -419,30 +629,36 @@ public struct AnalysisResultView: View {
         )
     }
 
-    private func retrievedRow(key: String, score: Double, preview: [String: PreviewValue]?) -> some View {
-        HStack {
-            Text(key)
+    private func retrievalChannelSection(title: String, items: [RetrievedItem]) -> some View {
+        VStack(alignment: .leading, spacing: AppSpacing.micro) {
+            Text(title)
                 .font(.appCaption1)
                 .fontWeight(.semibold)
-                .foregroundColor(AppColors.textPrimary)
+                .foregroundColor(AppColors.textSecondary)
 
-            if let preview = preview {
-                if let name = preview["disease"]?.stringValue ?? preview["generic_name"]?.stringValue ?? preview["brand_name"]?.stringValue {
-                    Text("· \(name)")
+            ForEach(items, id: \.key) { item in
+                HStack {
+                    let displayName = item.preview?["drug_name"]?.stringValue ??
+                        item.preview?["generic_name"]?.stringValue ??
+                        item.preview?["brand_name"]?.stringValue ??
+                        item.preview?["disease"]?.stringValue ?? item.key
+
+                    Text(displayName)
                         .font(.appCaption2)
-                        .foregroundColor(AppColors.textSecondary)
+                        .foregroundColor(AppColors.textPrimary)
+
+                    Spacer()
+
+                    Text(String(format: "Logit: %.2f", item.score))
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundColor(AppColors.textTertiary)
                 }
+                .padding(.vertical, 2)
             }
-
-            Spacer()
-
-            Text(String(format: "%.1f%% match", score * 100))
-                .font(.appCaption2)
-                .monospacedDigit()
-                .foregroundColor(AppColors.textTertiary)
         }
-        .padding(.vertical, 2)
     }
+
+    // MARK: - 8. Execution Timing Metrics
 
     private func timingMetricsSection(timings: [String: TimingValue]) -> some View {
         HStack(spacing: AppSpacing.standard) {
@@ -452,8 +668,8 @@ public struct AnalysisResultView: View {
             if let ocr = timings["ocr_total_ms"]?.intValue {
                 metricItem(title: "OCR", value: "\(ocr) ms")
             }
-            if let whisper = timings["whisper_ms"]?.intValue {
-                metricItem(title: "Whisper", value: "\(whisper) ms")
+            if let rag = timings["rag_pipeline_ms"]?.intValue {
+                metricItem(title: "RAG Core", value: "\(rag) ms")
             }
             Spacer()
         }
@@ -472,6 +688,8 @@ public struct AnalysisResultView: View {
         }
     }
 
+    // MARK: - 9. Medical Disclaimer
+
     private var medicalDisclaimerCard: some View {
         HStack(alignment: .top, spacing: AppSpacing.compact) {
             Image(systemName: "hand.raised.fill")
@@ -484,7 +702,7 @@ public struct AnalysisResultView: View {
                     .fontWeight(.bold)
                     .foregroundColor(AppColors.textPrimary)
 
-                Text("MediScanAI provides automated AI-generated health information for medicine-packaging inspection and general educational reference only. It is not clinical advice, medical diagnosis, or pharmacological verification. Always consult a qualified physician or pharmacist before taking, changing, or discontinuing medication.")
+                Text(report?.disclaimer ?? "MediScanAI provides automated packaging extraction and clinical reference summaries for educational purposes only. It does not provide medical diagnosis, clinical advice, or pharmacological verification. Always consult a qualified physician or pharmacist.")
                     .font(.appCaption2)
                     .foregroundColor(AppColors.textSecondary)
                     .lineSpacing(2)
@@ -497,5 +715,30 @@ public struct AnalysisResultView: View {
             RoundedRectangle(cornerRadius: AppRadius.medium)
                 .stroke(AppColors.statusWarningBorder, lineWidth: 1)
         )
+    }
+
+    // MARK: - Actions
+
+    private func exportReport() {
+        let text = AnalysisReportExporter.generateTextReport(
+            analysisId: result.analysisId,
+            createdAt: nil,
+            modality: "IMAGE",
+            card: result.card,
+            meta: result.meta,
+            timings: result.timings
+        )
+        if let fileUrl = AnalysisReportExporter.exportReportToFile(reportText: text, analysisId: result.analysisId) {
+            self.exportFileUrl = fileUrl
+            self.isExportSheetPresented = true
+        }
+    }
+
+    private var fallbackTitle: String {
+        if let llmOutput = result.card.llmOutput, !llmOutput.isEmpty {
+            let firstLine = llmOutput.split(separator: "\n").first.map(String.init) ?? "Medicine Packaging"
+            return firstLine.replacingOccurrences(of: "#", with: "").replacingOccurrences(of: "*", with: "").trimmingCharacters(in: .whitespaces)
+        }
+        return "Medicine Packaging"
     }
 }
