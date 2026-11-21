@@ -7,8 +7,11 @@ os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
 import faiss
 
 import math
+import json
+import pickle
+import hashlib
 import numpy as np
-from typing import Dict, List, Tuple, Any
+from typing import Dict, List, Tuple, Any, Optional
 from app.utils import load_jsonl_to_dict, normalize_text
 from app.embeddings import embed_texts
 
@@ -27,6 +30,7 @@ JSONL_FILES = {
     "drugs": os.path.join(DATA_DIR, "drugs_faiss_data.jsonl"),
     "drug_dict": os.path.join(DATA_DIR, "drug_dict_faiss_data.jsonl"),
 }
+BM25_DIR = os.path.join(INDEX_DIR, "bm25")
 
 
 def extract_text_for_bm25(index_name: str, record: dict) -> str:
@@ -113,6 +117,78 @@ class BM25Index:
 
         scores.sort(key=lambda x: x[1], reverse=True)
         return scores[:top_k]
+
+    def save(self, pkl_path: str, meta_path: str, metadata: dict) -> None:
+        """
+        Atomically saves the BM25 index and associated metadata to disk.
+        Corpus dicts are cleared prior to serialization to avoid redundant disk storage.
+        """
+        os.makedirs(os.path.dirname(pkl_path), exist_ok=True)
+        os.makedirs(os.path.dirname(meta_path), exist_ok=True)
+
+        prev_corpus = self.corpus
+        self.corpus = None
+        try:
+            tmp_pkl = pkl_path + ".tmp"
+            with open(tmp_pkl, "wb") as f:
+                pickle.dump(self, f, protocol=pickle.HIGHEST_PROTOCOL)
+            os.replace(tmp_pkl, pkl_path)
+
+            tmp_meta = meta_path + ".tmp"
+            with open(tmp_meta, "w", encoding="utf-8") as f:
+                json.dump(metadata, f, indent=2)
+            os.replace(tmp_meta, meta_path)
+        finally:
+            self.corpus = prev_corpus
+
+    @classmethod
+    def load(cls, pkl_path: str) -> "BM25Index":
+        """Loads a persisted BM25Index from a pickle file."""
+        with open(pkl_path, "rb") as f:
+            return pickle.load(f)
+
+    @staticmethod
+    def compute_fingerprint(jsonl_path: str) -> str:
+        """Computes SHA256 hash of the corpus JSONL file for staleness and tamper detection."""
+        if not os.path.exists(jsonl_path):
+            raise FileNotFoundError(f"JSONL file not found for fingerprinting: {jsonl_path}")
+        h = hashlib.sha256()
+        with open(jsonl_path, "rb") as f:
+            while chunk := f.read(1024 * 1024):
+                h.update(chunk)
+        return h.hexdigest()
+
+    @staticmethod
+    def check_freshness(name: str, jsonl_path: str, bm25_dir: str = None) -> Tuple[bool, str, Optional[Dict[str, Any]], str, str]:
+        """
+        Checks whether the persisted BM25 index matches the underlying JSONL file.
+        Returns: (is_fresh, reason, metadata, pkl_path, meta_path)
+        """
+        if bm25_dir is None:
+            bm25_dir = BM25_DIR
+        pkl_path = os.path.join(bm25_dir, f"{name}_bm25.pkl")
+        meta_path = os.path.join(bm25_dir, f"{name}_bm25_meta.json")
+
+        if not os.path.exists(pkl_path):
+            return False, f"Persisted index file '{pkl_path}' does not exist.", None, pkl_path, meta_path
+        if not os.path.exists(meta_path):
+            return False, f"Persisted metadata file '{meta_path}' does not exist.", None, pkl_path, meta_path
+
+        try:
+            with open(meta_path, "r", encoding="utf-8") as f:
+                meta = json.load(f)
+        except Exception as e:
+            return False, f"Failed to parse metadata: {e}", None, pkl_path, meta_path
+
+        stored_fingerprint = meta.get("corpus_fingerprint")
+        if not stored_fingerprint:
+            return False, "Metadata missing corpus_fingerprint.", meta, pkl_path, meta_path
+
+        current_fingerprint = BM25Index.compute_fingerprint(jsonl_path)
+        if current_fingerprint != stored_fingerprint:
+            return False, f"Corpus changed (stored={stored_fingerprint[:8]}..., current={current_fingerprint[:8]}...).", meta, pkl_path, meta_path
+
+        return True, "Fresh and matches corpus.", meta, pkl_path, meta_path
 
 
 def rrf_fuse(faiss_results: List[Tuple[str, float, dict]], bm25_results: List[Tuple[str, float, dict]], k: int = 60) -> List[Tuple[str, float, dict]]:
@@ -244,18 +320,44 @@ class MultiRetriever:
             print(f"[STARTUP] FAISS index '{name}': {time.perf_counter()-_ti:.2f}s ({_records} records)")
         print(f"[STARTUP] FAISS total (all indexes): {time.perf_counter()-_t0:.2f}s")
 
-        # --- BM25 index construction ---
+        # --- BM25 index loading / construction ---
         self.bm25_indexes = {}
-        print("🔍 [Retriever] Building in-memory BM25 indexes...")
         _t_bm25 = time.perf_counter()
+        os.makedirs(BM25_DIR, exist_ok=True)
+
         for name, wrapper in self.idx_wrappers.items():
             _ti = time.perf_counter()
-            corpus = list(wrapper.id_to_obj.values())
-            extractor = lambda rec, idx_name=name: extract_text_for_bm25(idx_name, rec)
-            self.bm25_indexes[name] = BM25Index(corpus, extractor)
-            print(f"[STARTUP] BM25 index '{name}': {time.perf_counter()-_ti:.2f}s ({len(corpus)} docs)")
+            jsonl_path = indexes_config[name]["jsonl_path"]
+            is_fresh, reason, meta, pkl_path, meta_path = BM25Index.check_freshness(name, jsonl_path, BM25_DIR)
+
+            if is_fresh:
+                self.bm25_indexes[name] = BM25Index.load(pkl_path)
+                print(f"[STARTUP] BM25 index '{name}': loaded persisted index in {time.perf_counter()-_ti:.2f}s ({self.bm25_indexes[name].N} docs, persistent)")
+            else:
+                print(f"[STARTUP] BM25 index '{name}': cache miss ({reason}). Building index...")
+                corpus = list(wrapper.id_to_obj.values())
+                extractor = lambda rec, idx_name=name: extract_text_for_bm25(idx_name, rec)
+                idx = BM25Index(corpus, extractor)
+                self.bm25_indexes[name] = idx
+
+                # Persist to disk atomically
+                metadata = {
+                    "index_name": name,
+                    "corpus_file": jsonl_path,
+                    "corpus_fingerprint": BM25Index.compute_fingerprint(jsonl_path),
+                    "doc_count": len(corpus),
+                    "k1": idx.k1,
+                    "b": idx.b,
+                    "avgdl": idx.avgdl,
+                    "vocab_size": len(idx.df),
+                    "built_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    "version": "1.0",
+                }
+                idx.save(pkl_path, meta_path, metadata)
+                print(f"[STARTUP] BM25 index '{name}': built & persisted in {time.perf_counter()-_ti:.2f}s ({len(corpus)} docs)")
+
         print(f"[STARTUP] BM25 total (all indexes): {time.perf_counter()-_t_bm25:.2f}s")
-        print("   ↳ BM25 indexes built successfully.")
+        print("   ↳ BM25 indexes ready.")
 
         # --- CrossEncoder model loading ---
         _t_ce = time.perf_counter()
