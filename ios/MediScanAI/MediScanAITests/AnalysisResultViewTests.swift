@@ -155,6 +155,12 @@ final class AnalysisResultViewTests: XCTestCase {
         XCTAssertTrue(reportText.contains("INFERENCE & PIPELINE TELEMETRY"))
         XCTAssertTrue(reportText.contains("12500 ms"))
         XCTAssertFalse(reportText.contains("% match")) // Never format logits as % match
+
+        // Part 3 Assertions
+        XCTAssertTrue(reportText.contains("PART 3 — ACTUAL RETRIEVED CONTEXT AND EVIDENCE"))
+        XCTAssertTrue(reportText.contains("EVIDENCE ITEM"))
+        XCTAssertTrue(reportText.contains("DATA PRIVACY & CREDENTIAL AUDIT GUARANTEE"))
+        XCTAssertTrue(reportText.contains("Zero private credentials"))
     }
 
     func testAnalysisReportExporterExportToFile() {

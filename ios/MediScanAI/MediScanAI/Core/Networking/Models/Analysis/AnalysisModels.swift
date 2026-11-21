@@ -96,19 +96,22 @@ public struct RetrievedItem: Codable, Equatable {
     public let preview: [String: PreviewValue]?
     public let scoreType: String?
     public let channel: String?
+    public let passage: String?
 
     public init(
         key: String,
         score: Double,
         preview: [String: PreviewValue]? = nil,
         scoreType: String? = nil,
-        channel: String? = nil
+        channel: String? = nil,
+        passage: String? = nil
     ) {
         self.key = key
         self.score = score
         self.preview = preview
         self.scoreType = scoreType
         self.channel = channel
+        self.passage = passage
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -117,6 +120,43 @@ public struct RetrievedItem: Codable, Equatable {
         case preview
         case scoreType = "score_type"
         case channel
+        case passage
+    }
+}
+
+// MARK: - Retrieved Evidence Context Item
+
+public struct RetrievedEvidenceItem: Codable, Equatable {
+    public let key: String
+    public let score: Double
+    public let channel: String?
+    public let scoreType: String?
+    public let passage: String?
+    public let preview: [String: PreviewValue]?
+
+    public init(
+        key: String,
+        score: Double,
+        channel: String? = nil,
+        scoreType: String? = nil,
+        passage: String? = nil,
+        preview: [String: PreviewValue]? = nil
+    ) {
+        self.key = key
+        self.score = score
+        self.channel = channel
+        self.scoreType = scoreType
+        self.passage = passage
+        self.preview = preview
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case key
+        case score
+        case channel
+        case scoreType = "score_type"
+        case passage
+        case preview
     }
 }
 
@@ -139,6 +179,7 @@ public struct StructuredAnalysisReport: Codable, Equatable {
     public let sourceReferences: [String]?
     public let normalizedOcrText: String?
     public let llmProvider: String?
+    public let assembledContext: [RetrievedEvidenceItem]?
 
     public init(
         medicineName: String? = nil,
@@ -156,7 +197,8 @@ public struct StructuredAnalysisReport: Codable, Equatable {
         disclaimer: String? = nil,
         sourceReferences: [String]? = nil,
         normalizedOcrText: String? = nil,
-        llmProvider: String? = nil
+        llmProvider: String? = nil,
+        assembledContext: [RetrievedEvidenceItem]? = nil
     ) {
         self.medicineName = medicineName
         self.brandName = brandName
@@ -174,6 +216,7 @@ public struct StructuredAnalysisReport: Codable, Equatable {
         self.sourceReferences = sourceReferences
         self.normalizedOcrText = normalizedOcrText
         self.llmProvider = llmProvider
+        self.assembledContext = assembledContext
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -193,6 +236,7 @@ public struct StructuredAnalysisReport: Codable, Equatable {
         case sourceReferences = "source_references"
         case normalizedOcrText = "normalized_ocr_text"
         case llmProvider = "llm_provider"
+        case assembledContext = "assembled_context"
     }
 }
 
@@ -240,19 +284,22 @@ public struct AnalysisSummaryCard: Codable, Equatable {
     public let llmOutput: String?
     public let retrieved: RetrievedEntities?
     public let structuredReport: StructuredAnalysisReport?
+    public let assembledContext: [RetrievedEvidenceItem]?
 
     public init(
         userText: String? = nil,
         ocrText: String? = nil,
         llmOutput: String? = nil,
         retrieved: RetrievedEntities? = nil,
-        structuredReport: StructuredAnalysisReport? = nil
+        structuredReport: StructuredAnalysisReport? = nil,
+        assembledContext: [RetrievedEvidenceItem]? = nil
     ) {
         self.userText = userText
         self.ocrText = ocrText
         self.llmOutput = llmOutput
         self.retrieved = retrieved
         self.structuredReport = structuredReport
+        self.assembledContext = assembledContext
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -261,6 +308,7 @@ public struct AnalysisSummaryCard: Codable, Equatable {
         case llmOutput = "llm_output"
         case retrieved
         case structuredReport = "structured_report"
+        case assembledContext = "assembled_context"
     }
 }
 
