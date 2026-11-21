@@ -123,12 +123,48 @@ def test_image_only_analysis_semantics_not_assessed():
 
     # Must be NOT_ASSESSED
     assert report["suitability_state"] == "NOT_ASSESSED"
-    assert "Personal clinical suitability cannot be assessed" in report["suitability_explanation"]
+    assert "Only medicine packaging was provided" in report["suitability_explanation"]
+    assert "Personal suitability cannot be assessed" in report["suitability_explanation"]
     assert "not suitable for treating your symptoms" not in report["suitability_explanation"]
     assert len(report["general_uses"]) > 0
     assert report["mechanism_of_action"] is not None
+    assert "JAK" in report["mechanism_of_action"]
     assert len(report["safety_warnings"]) > 0
     assert any("infection" in w.lower() or "warning" in w.lower() for w in report["safety_warnings"])
+
+
+def test_evidence_grounding_indications():
+    """Verify that clinical indications are strictly grounded with sources and jurisdiction."""
+    extracted = {
+        "active_ingredient": "Tofacitinib",
+        "brand_name": "Facitinib",
+        "strength": "5 mg",
+        "dosage_form": "Tablets",
+        "pharmacopoeia": "IP",
+        "confidence": "HIGH"
+    }
+    report = build_structured_report(
+        extracted_medicine=extracted,
+        user_text="",
+        ocr_text="Tofacitinib Tablets IP 5 mg",
+        llm_output="Sample output",
+        retrievals={},
+        is_image_only=True
+    )
+    assert "verified_indications" in report
+    indications = report["verified_indications"]
+    assert len(indications) >= 1
+    # Check that each indication has required evidence grounding fields
+    for ind in indications:
+        assert "indication" in ind and len(ind["indication"]) > 0
+        assert "source_name" in ind and len(ind["source_name"]) > 0
+        assert "jurisdiction" in ind and len(ind["jurisdiction"]) > 0
+        assert "supporting_passage" in ind and len(ind["supporting_passage"]) > 0
+
+    # Ensure unverified indications for 5mg Indian Facitinib (like ulcerative colitis or AS) are not in general_uses
+    for use in report["general_uses"]:
+        assert "ulcerative colitis" not in use.lower()
+        assert "ankylosing spondylitis" not in use.lower()
 
 
 def test_summary_card_score_semantics():
@@ -152,3 +188,31 @@ def test_summary_card_score_semantics():
     assert items[0]["score_type"] == "cross_encoder_logit"
     assert items[0]["channel"] == "drug_dict"
     assert items[0]["score"] == pytest.approx(-1.2456, rel=1e-3)
+
+
+def test_pipeline_routing_image_only(monkeypatch):
+    """Verify that image_only intent bypasses disease and symptom drug retrievals."""
+    from app.core import Pipeline
+    pipeline = Pipeline()
+
+    retriever_called = []
+    def fake_search(name, query, top_k=5, **kwargs):
+        retriever_called.append(name)
+        return []
+
+    monkeypatch.setattr(pipeline.retriever, "search_specific", fake_search)
+    monkeypatch.setattr("app.core.generate_with_mode", lambda *args, **kwargs: "Mock LLM Output")
+
+    # Image-only scan with OCR override
+    res = pipeline.run(
+        user_text="",
+        ocr_text_override="Tofacitinib Tablets IP 5 mg",
+        analysis_intent="IMAGE_ONLY",
+        llm_mode="offline"
+    )
+
+    assert "diseases" not in retriever_called
+    # Drugs from OCR / drug dict are allowed for medicine matching
+    report = res["card"]["structured_report"]
+    assert report["suitability_state"] == "NOT_ASSESSED"
+    assert "Only medicine packaging was provided" in report["suitability_explanation"]

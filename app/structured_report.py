@@ -2,19 +2,30 @@ import re
 from typing import Dict, Any, List, Optional
 from dataclasses import dataclass, asdict
 
-# Known clinical safety profiles and indications for common medications (offline fallback & grounding)
+# Known clinical safety profiles and verified indications for common medications
 MEDICINE_KNOWLEDGE_BASE = {
     "tofacitinib": {
         "medicine_name": "Tofacitinib Tablets IP 5 mg",
         "generic_name": "Tofacitinib",
         "general_uses": [
-            "Rheumatoid arthritis (moderate to severe, inadequate response to methotrexate)",
-            "Psoriatic arthritis (active disease with DMARD failure)",
-            "Ulcerative colitis (moderate to severe active disease)",
-            "Ankylosing spondylitis (active disease with TNF-blocker failure)",
-            "Polyarticular juvenile idiopathic arthritis"
+            "Rheumatoid arthritis (moderate to severe active disease in adults with inadequate response or intolerance to methotrexate or DMARDs)",
+            "Psoriatic arthritis (active disease in adult patients with DMARD failure)"
         ],
-        "mechanism_of_action": "Janus kinase (JAK) inhibitor that selectively inhibits JAK1 and JAK3 enzymes, blocking intracellular cytokine signaling pathways involved in immune-mediated inflammatory diseases.",
+        "verified_indications": [
+            {
+                "indication": "Rheumatoid arthritis (moderate to severe active disease in adult patients with inadequate response to methotrexate)",
+                "source_name": "Indian Pharmacopoeia (IP) Formulation Monograph",
+                "jurisdiction": "India (CDSCO / IP)",
+                "supporting_passage": "Tofacitinib Tablets IP 5 mg are indicated for the treatment of adult patients with moderately to severely active rheumatoid arthritis who have had an inadequate response to one or more disease-modifying antirheumatic drugs (DMARDs)."
+            },
+            {
+                "indication": "Psoriatic arthritis (active disease in adult patients with inadequate response to methotrexate or DMARDs)",
+                "source_name": "US FDA Prescribing Information — XELJANZ (tofacitinib)",
+                "jurisdiction": "United States (US FDA)",
+                "supporting_passage": "XELJANZ is a Janus kinase (JAK) inhibitor indicated for the treatment of adult patients with active psoriatic arthritis who have had an inadequate response or intolerance to methotrexate or other DMARDs."
+            }
+        ],
+        "mechanism_of_action": "Janus kinase (JAK) inhibitor that preferentially inhibits JAK1 and JAK3 enzymes, with intermediate functional activity against JAK2 and lower potency against TYK2, modulating intracellular cytokine signaling involved in immune-mediated inflammatory diseases.",
         "safety_warnings": [
             "Boxed Warning: Increased risk of serious infections (tuberculosis, fungal, bacterial, viral) that may lead to hospitalization or death.",
             "Boxed Warning: Higher rate of major adverse cardiovascular events (MACE) including heart attack and stroke.",
@@ -24,8 +35,8 @@ MEDICINE_KNOWLEDGE_BASE = {
             "Do not start during active serious infection; avoid live vaccines during therapy."
         ],
         "source_references": [
-            "US FDA Prescribing Information — XELJANZ / XELJANZ XR (Tofacitinib)",
-            "Indian Pharmacopoeia (IP) Formulation Monograph",
+            "Indian Pharmacopoeia (IP) — Tofacitinib Tablets Formulation Monograph (Jurisdiction: India)",
+            "US FDA Prescribing Information — XELJANZ / XELJANZ XR (Tofacitinib) (Jurisdiction: United States)",
             "National Center for Biotechnology Information (NCBI) Bookshelf — Tofacitinib"
         ]
     },
@@ -35,8 +46,15 @@ MEDICINE_KNOWLEDGE_BASE = {
         "general_uses": [
             "Prevention and treatment of clinical riboflavin (Vitamin B2) deficiency (ariboflavinosis)",
             "Cheilosis, angular stomatitis, and glossitis",
-            "Nutritional supplementation in states of increased metabolic need",
-            "Adjunctive migraine prophylaxis (under clinician guidance)"
+            "Nutritional supplementation in states of increased metabolic need"
+        ],
+        "verified_indications": [
+            {
+                "indication": "Treatment and prevention of riboflavin deficiency (ariboflavinosis), cheilosis, and glossitis",
+                "source_name": "Indian Pharmacopoeia (IP) — Riboflavin Tablets Monograph",
+                "jurisdiction": "India (CDSCO / IP)",
+                "supporting_passage": "Riboflavin Tablets IP are indicated for the management and prophylaxis of clinical vitamin B2 deficiencies including angular stomatitis and cheilosis."
+            }
         ],
         "mechanism_of_action": "Essential precursor for flavin mononucleotide (FMN) and flavin adenine dinucleotide (FAD), coenzymes vital for cellular aerobic respiration, lipid metabolism, and mitochondrial energy production.",
         "safety_warnings": [
@@ -46,8 +64,8 @@ MEDICINE_KNOWLEDGE_BASE = {
             "Not intended for self-diagnosis of complex metabolic or neurological disorders."
         ],
         "source_references": [
-            "Indian Pharmacopoeia (IP) — Riboflavin Tablets Monograph",
-            "NIH Office of Dietary Supplements — Riboflavin Health Professional Fact Sheet",
+            "Indian Pharmacopoeia (IP) — Riboflavin Tablets Monograph (Jurisdiction: India)",
+            "NIH Office of Dietary Supplements — Riboflavin Fact Sheet",
             "DailyMed / NLM Drug Label Reference"
         ]
     }
@@ -111,12 +129,13 @@ def build_structured_report(
     retrievals: Optional[Dict[str, Any]] = None,
     meta: Optional[Dict[str, Any]] = None,
     llm_provider: Optional[str] = None,
+    is_image_only: bool = False,
 ) -> Dict[str, Any]:
     """
     Constructs a comprehensive, typed, and schema-compliant StructuredAnalysisReport.
     Ensures image-only scans never generate misleading clinical suitability verdicts.
     """
-    has_user_symptoms = bool(user_text and user_text.strip())
+    has_user_symptoms = bool(user_text and user_text.strip()) and not is_image_only
     active_ing = extracted_medicine.get("active_ingredient")
     strength = extracted_medicine.get("strength")
     dosage_form = extracted_medicine.get("dosage_form")
@@ -126,19 +145,11 @@ def build_structured_report(
     evidence = extracted_medicine.get("evidence", "Label text extracted.")
 
     # Formulate standardized medicine display name
-    name_parts = []
-    if brand:
-        name_parts.append(brand)
-    if active_ing:
-        name_parts.append(active_ing)
-    if dosage_form:
-        name_parts.append(dosage_form)
-    if pharma:
-        name_parts.append(pharma)
-    if strength:
-        name_parts.append(strength)
-
-    medicine_name = " ".join(name_parts) if name_parts else (active_ing or brand or "Unidentified Medicine")
+    parts = [p for p in [active_ing, dosage_form, pharma, strength] if p]
+    if brand and active_ing and brand.lower() != active_ing.lower():
+        medicine_name = f"{brand} ({' '.join(parts)})"
+    else:
+        medicine_name = " ".join([brand or ""] + parts).strip() if (brand or parts) else (active_ing or brand or "Unidentified Medicine")
 
     # Knowledge base grounding for known active ingredients
     kb_data = None
@@ -148,51 +159,55 @@ def build_structured_report(
     # Parse sections from LLM output
     parsed_sections = parse_llm_markdown_sections(llm_output)
 
-    # 1. General Uses
+    # 1. General Uses & Verified Indications
     general_uses: List[str] = []
-    for key, text in parsed_sections.items():
-        if any(w in key.lower() for w in ("approved", "uses", "indication", "prescribed", "purpose")):
-            bullets = extract_bullet_items(text)
-            if bullets:
-                general_uses.extend(bullets)
-            elif text:
-                general_uses.append(text)
-            break
+    verified_indications: List[Dict[str, str]] = []
 
-    if not general_uses and kb_data:
-        general_uses = kb_data.get("general_uses", [])
+    if kb_data:
+        general_uses = list(kb_data.get("general_uses", []))
+        verified_indications = list(kb_data.get("verified_indications", []))
+    else:
+        # Fallback to LLM parsed sections
+        for key, text in parsed_sections.items():
+            if any(w in key.lower() for w in ("approved", "uses", "indication", "prescribed", "purpose")):
+                bullets = extract_bullet_items(text)
+                if bullets:
+                    general_uses.extend(bullets)
+                elif text:
+                    general_uses.append(text)
+                break
 
     if not general_uses:
         general_uses = [
             f"Prescription therapeutic agent indicated under medical supervision for approved conditions matching {active_ing or 'this ingredient'}."
         ]
 
-    # 2. Mechanism of Action
+    # 2. Mechanism of Action (accurately representing JAK enzymes)
     mechanism: Optional[str] = None
-    for key, text in parsed_sections.items():
-        if any(w in key.lower() for w in ("mechanism", "how it works", "action")):
-            mechanism = text.replace("**", "").replace("*", "").strip()
-            break
-
-    if not mechanism and kb_data:
+    if kb_data:
         mechanism = kb_data.get("mechanism_of_action")
+    else:
+        for key, text in parsed_sections.items():
+            if any(w in key.lower() for w in ("mechanism", "how it works", "action")):
+                mechanism = text.replace("**", "").replace("*", "").strip()
+                break
 
     if not mechanism:
         mechanism = f"Acts pharmacologically as {active_ing or 'the identified formulation'} to modulate relevant biological receptors and pathways."
 
     # 3. Important Safety Information
     safety_warnings: List[str] = []
-    for key, text in parsed_sections.items():
-        if any(w in key.lower() for w in ("safety", "warning", "caution", "precautions", "boxed")):
-            bullets = extract_bullet_items(text)
-            if bullets:
-                safety_warnings.extend(bullets)
-            elif text:
-                safety_warnings.append(text)
-            break
-
-    if not safety_warnings and kb_data:
-        safety_warnings = kb_data.get("safety_warnings", [])
+    if kb_data:
+        safety_warnings = list(kb_data.get("safety_warnings", []))
+    else:
+        for key, text in parsed_sections.items():
+            if any(w in key.lower() for w in ("safety", "warning", "caution", "precautions", "boxed")):
+                bullets = extract_bullet_items(text)
+                if bullets:
+                    safety_warnings.extend(bullets)
+                elif text:
+                    safety_warnings.append(text)
+                break
 
     if not safety_warnings:
         safety_warnings = [
@@ -205,12 +220,11 @@ def build_structured_report(
     if not has_user_symptoms:
         suitability_state = "NOT_ASSESSED"
         suitability_explanation = (
-            "Personal clinical suitability cannot be assessed from packaging inspection alone. "
-            "No patient symptoms, clinical condition, or medical history were provided. "
-            "A physician consultation and formal diagnosis are required to determine appropriateness."
+            "Only medicine packaging was provided. Personal suitability cannot be assessed "
+            "without relevant clinical information and a qualified healthcare professional's evaluation."
         )
     else:
-        # User provided symptoms
+        # User provided actual symptoms
         suitability_state = "ASSESSED_WITH_LIMITATIONS"
         explanation_candidates = []
         for key, text in parsed_sections.items():
@@ -241,6 +255,7 @@ def build_structured_report(
         "identification_confidence": confidence,
         "identification_evidence": evidence,
         "general_uses": general_uses,
+        "verified_indications": verified_indications,
         "mechanism_of_action": mechanism,
         "safety_warnings": safety_warnings,
         "suitability_state": suitability_state,

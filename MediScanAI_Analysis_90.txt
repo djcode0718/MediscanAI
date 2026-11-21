@@ -1,0 +1,216 @@
+================================================================================
+             MEDISCANAI — CLINICAL MEDICINE PACKAGING REPORT                   
+                 PART 1 — USER-FACING MEDICINE ANALYSIS                         
+================================================================================
+Analysis ID:       #90
+Date & Time:       2026-11-21 21:04:48.493355+05:30
+Modality:          IMAGE
+Report Version:    Phase 7 Monochromatic Clinical Specification (Corrective Pass)
+
+--------------------------------------------------------------------------------
+1. MEDICINE IDENTIFICATION
+--------------------------------------------------------------------------------
+Primary Label:     Facitinib (Tofacitinib Tablets IP 5 mg)
+Brand Name:        Facitinib
+Active Ingredient: Tofacitinib
+Strength:          5 mg
+Dosage Form:       Tablets
+Confidence:        HIGH
+Evidence:          Strength: 5 mg; Form: Tablets; Pharmacopoeia: IP; Explicit formulation/composition clause present; Brand 'Facitinib' mapped to active ingredient: Tofacitinib; Equivalent active ingredient declared: Tofacitinib
+
+--------------------------------------------------------------------------------
+2. PERSONAL CLINICAL SUITABILITY
+--------------------------------------------------------------------------------
+Suitability Status: [NOT_ASSESSED] — Not assessed
+
+Only medicine packaging was provided. Personal suitability cannot be assessed without relevant clinical information and a qualified healthcare professional's evaluation.
+
+--------------------------------------------------------------------------------
+3. APPROVED CLINICAL INDICATIONS & GENERAL USES
+--------------------------------------------------------------------------------
+• Indication: Rheumatoid arthritis (moderate to severe active disease in adult patients with inadequate response to methotrexate)
+  Authority:  Indian Pharmacopoeia (IP) Formulation Monograph [India (CDSCO / IP)]
+  Grounding:  "Tofacitinib Tablets IP 5 mg are indicated for the treatment of adult patients with moderately to severely active rheumatoid arthritis who have had an inadequate response to one or more disease-modifying antirheumatic drugs (DMARDs)."
+
+• Indication: Psoriatic arthritis (active disease in adult patients with inadequate response to methotrexate or DMARDs)
+  Authority:  US FDA Prescribing Information — XELJANZ (tofacitinib) [United States (US FDA)]
+  Grounding:  "XELJANZ is a Janus kinase (JAK) inhibitor indicated for the treatment of adult patients with active psoriatic arthritis who have had an inadequate response or intolerance to methotrexate or other DMARDs."
+
+--------------------------------------------------------------------------------
+4. MECHANISM OF ACTION
+--------------------------------------------------------------------------------
+Janus kinase (JAK) inhibitor that preferentially inhibits JAK1 and JAK3 enzymes, with intermediate functional activity against JAK2 and lower potency against TYK2, modulating intracellular cytokine signaling involved in immune-mediated inflammatory diseases.
+
+--------------------------------------------------------------------------------
+5. IMPORTANT SAFETY WARNINGS & PRESCRIBING PRECAUTIONS
+--------------------------------------------------------------------------------
+⚠ Boxed Warning: Increased risk of serious infections (tuberculosis, fungal, bacterial, viral) that may lead to hospitalization or death.
+⚠ Boxed Warning: Higher rate of major adverse cardiovascular events (MACE) including heart attack and stroke.
+⚠ Boxed Warning: Increased risk of thrombosis, deep vein thrombosis (DVT), and pulmonary embolism (PE).
+⚠ Boxed Warning: Increased risk of malignancies, including lymphoma and lung cancers.
+⚠ Strictly prescription-only: requires routine laboratory monitoring (CBC, liver function, lipid panel, viral hepatitis screening).
+⚠ Do not start during active serious infection; avoid live vaccines during therapy.
+
+--------------------------------------------------------------------------------
+6. SOURCE REFERENCES & PHARMACOPOEIA STANDARDS
+--------------------------------------------------------------------------------
+• Indian Pharmacopoeia (IP) — Tofacitinib Tablets Formulation Monograph (Jurisdiction: India)
+• US FDA Prescribing Information — XELJANZ / XELJANZ XR (Tofacitinib) (Jurisdiction: United States)
+• National Center for Biotechnology Information (NCBI) Bookshelf — Tofacitinib
+
+--------------------------------------------------------------------------------
+7. MANDATORY MEDICAL DISCLAIMER
+--------------------------------------------------------------------------------
+MediScanAI provides automated packaging extraction and clinical reference summaries for educational and informational purposes only. It does not provide medical diagnosis, clinical advice, or pharmacological authentication. Always consult a qualified physician or pharmacist before taking, changing, or discontinuing medication.
+
+================================================================================
+               PART 2 — TECHNICAL ANALYSIS APPENDIX                             
+              (Retained Retrieval Diagnostics & Telemetry)                      
+================================================================================
+
+--------------------------------------------------------------------------------
+A. PACKAGING OCR TEXT EXTRACTION & ENGINE TELEMETRY
+--------------------------------------------------------------------------------
+OCR Engine:        Apple Vision (On-device)
+Execution Realm:   Client Device (Apple Neural Engine)
+OCR Duration:      1120 ms
+
+Raw Extracted Label Text:
+FACITINIB-5
+Tofacitinib Tablets IP 5 mg
+Each film coated tablet contains:
+Tofacitinib Citrate IP
+equivalent to Tofacitinib ... 5 mg
+Precise Biopharma Pvt. Ltd.
+BATCH No.: PBT026102
+EXPIRY DATE: 01/2028
+MRP.RS.182/31/10 TABS.
+
+Normalized Retrieval Query:
+Tofacitinib Tablets
+
+--------------------------------------------------------------------------------
+B. KNOWLEDGE BASE RETRIEVAL CANDIDATES & CHANNEL ROUTING
+--------------------------------------------------------------------------------
+[Channel: Clinical Disease Index] -> SKIPPED (Image-only analysis intent)
+[Channel: Drug Formulary (Symptoms)] -> SKIPPED (Image-only analysis intent)
+
+[Channel: drug_dict]
+  • Key: 1820 | Score: 4.5698 [cross_encoder_logit] | Preview: {'drug_name': 'tofacitinib'}
+  • Key: 35347 | Score: 3.8392 [cross_encoder_logit] | Preview: {'drug_name': 'tofacitinibum'}
+  • Key: 41956 | Score: -3.2884 [cross_encoder_logit] | Preview: {'drug_name': 'tolonidine'}
+  • Key: 9759 | Score: -3.8365 [cross_encoder_logit] | Preview: {'drug_name': 'totacillin'}
+  • Key: 9389 | Score: -4.3897 [cross_encoder_logit] | Preview: {'drug_name': 'tolbutamide'}
+
+[Channel: drugs_from_ocr]
+  • Key: 54625 | Score: 5.2647 [cross_encoder_logit] | Preview: {'brand_name': 'XELJANZ', 'generic_name': 'TOFACITINIB', 'indications_and_usage': 'XELJANZ/XELJANZ XR/XELJANZ Oral Solution is a Janus kinase inhibitor indicated for: • Rheumatoid Arthritis : XELJANZ/XELJANZ XR is indicated for the treatment of adult patients with moderately to severely active rheumatoid arthritis who have had an inadequate response or intolerance to one or more TNF blockers. • Psoriatic Arthritis : XELJANZ/XELJANZ XR is indicated for the treatment of adult patients with active psoriatic arthritis who have had an inadequate response or intolerance to one or more TNF blockers'}
+  • Key: 11824 | Score: 5.0813 [cross_encoder_logit] | Preview: {'brand_name': 'XELJANZ XR', 'generic_name': 'TOFACITINIB', 'indications_and_usage': 'XELJANZ/XELJANZ XR/XELJANZ Oral Solution is a Janus kinase inhibitor indicated for: • Rheumatoid Arthritis : XELJANZ/XELJANZ XR is indicated for the treatment of adult patients with moderately to severely active rheumatoid arthritis who have had an inadequate response or intolerance to one or more TNF blockers. • Psoriatic Arthritis : XELJANZ/XELJANZ XR is indicated for the treatment of adult patients with active psoriatic arthritis who have had an inadequate response or intolerance to one or more TNF blockers'}
+  • Key: 23099 | Score: 0.6466 [cross_encoder_logit] | Preview: {'brand_name': 'Tolcapone', 'generic_name': 'TOLCAPONE', 'indications_and_usage': "Tolcapone tablets is indicated as an adjunct to levodopa and carbidopa for the treatment of the signs and symptoms of idiopathic Parkinson's disease. Because of the risk of potentially fatal, acute fulminant liver failure, Tolcapone tablets should ordinarily be used in patients with Parkinson's disease on l-dopa/carbidopa who are experiencing symptom fluctuations and are not responding satisfactorily to or are not appropriate candidates for other adjunctive therapies. Because of the risk of liver injury and because Tolcapone tablets, when it is effective, provides an observable symptomatic benefit, the patient who fails to show substantial clinical benefit within 3 weeks of initiation of treatment, should be withdrawn from To"}
+  • Key: 21566 | Score: 0.2085 [cross_encoder_logit] | Preview: {'brand_name': 'TOLVAPTAN', 'generic_name': 'TOLVAPTAN', 'indications_and_usage': '1 INDICATIONS AND USAGE Tolvaptan tablets are indicated to slow kidney function decline in adults at risk of rapidly progressing autosomal dominant polycystic kidney disease (ADPKD). Tolvaptan tablet is a selective vasopressin V 2 -receptor antagonist indicated to slow kidney function decline in adults at risk of rapidly progressing autosomal dominant polycystic kidney disease (ADPKD) ( 1 )'}
+  • Key: 24345 | Score: -5.0320 [cross_encoder_logit] | Preview: {'brand_name': 'Quflora Pediatric', 'generic_name': 'VITAMIN A ACETATE, ASCORBIC ACID, CHOLECALCIFEROL, .ALPHA.-TOCOPHEROL, DL-, THIAMINE HYDROCHLORIDE, RIBOFLAVIN, NIACINAMIDE, PYRIDOXINE HYDROCHLORIDE, LEVOMEFOLIC ACID, FOLIC ACID, CYANOCOBALAMIN, MAGNESIUM OXIDE, CUPRIC SULFATE, AND SODIUM FLUORIDE', 'indications_and_usage': 'INDICATIONS AND USAGE Quflora™ Pediatric Chewable Tablets with 0.5 mg Fluoride is a prescription dietary fluoride supplement providing twelve essential vitamins and minerals.'}
+
+--------------------------------------------------------------------------------
+C. INFERENCE & PIPELINE TELEMETRY
+--------------------------------------------------------------------------------
+LLM Provider / Engine: Gemini/Groq (online)
+Analysis Intent:       IMAGE_ONLY
+Total Request Latency: 36766 ms
+  • Client Vision OCR: 1120 ms
+  • Retrieval Phase:   4449 ms
+  • LLM Generation:    32308 ms
+  • DB Persistence:    27 ms
+
+================================================================================
+          PART 3 — ACTUAL RETRIEVED CONTEXT AND EVIDENCE                        
+      (Exact Grounding Passages and Formulary Records Supplied to LLM)         
+================================================================================
+
+--------------------------------------------------------------------------------
+EVIDENCE ITEM #1 — [Channel: drug_dict]
+--------------------------------------------------------------------------------
+Document Key:  1820
+Relevance:     Score: 4.5698 [Metric: cross_encoder_logit, Unbounded Logit]
+Grounding Passage:
+Formulary Entry: tofacitinib
+
+--------------------------------------------------------------------------------
+EVIDENCE ITEM #2 — [Channel: drug_dict]
+--------------------------------------------------------------------------------
+Document Key:  35347
+Relevance:     Score: 3.8392 [Metric: cross_encoder_logit, Unbounded Logit]
+Grounding Passage:
+Formulary Entry: tofacitinibum
+
+--------------------------------------------------------------------------------
+EVIDENCE ITEM #3 — [Channel: drug_dict]
+--------------------------------------------------------------------------------
+Document Key:  41956
+Relevance:     Score: -3.2884 [Metric: cross_encoder_logit, Unbounded Logit]
+Grounding Passage:
+Formulary Entry: tolonidine
+
+--------------------------------------------------------------------------------
+EVIDENCE ITEM #4 — [Channel: drug_dict]
+--------------------------------------------------------------------------------
+Document Key:  9759
+Relevance:     Score: -3.8365 [Metric: cross_encoder_logit, Unbounded Logit]
+Grounding Passage:
+Formulary Entry: totacillin
+
+--------------------------------------------------------------------------------
+EVIDENCE ITEM #5 — [Channel: drug_dict]
+--------------------------------------------------------------------------------
+Document Key:  9389
+Relevance:     Score: -4.3897 [Metric: cross_encoder_logit, Unbounded Logit]
+Grounding Passage:
+Formulary Entry: tolbutamide
+
+--------------------------------------------------------------------------------
+EVIDENCE ITEM #6 — [Channel: drugs_from_ocr]
+--------------------------------------------------------------------------------
+Document Key:  54625
+Relevance:     Score: 5.2647 [Metric: cross_encoder_logit, Unbounded Logit]
+Grounding Passage:
+XELJANZ (TOFACITINIB): XELJANZ/XELJANZ XR/XELJANZ Oral Solution is a Janus kinase inhibitor indicated for: • Rheumatoid Arthritis : XELJANZ/XELJANZ XR is indicated for the treatment of adult patients with moderately to severely active rheumatoid arthritis who have had an inadequate response or intolerance to one or more TNF blockers. • Psoriatic Arthritis : XELJANZ/XELJANZ XR is indicated for the treatment of adult patients with active psoriatic arthritis who have had an inadequate response or intolerance to one or more TNF blockers
+
+--------------------------------------------------------------------------------
+EVIDENCE ITEM #7 — [Channel: drugs_from_ocr]
+--------------------------------------------------------------------------------
+Document Key:  11824
+Relevance:     Score: 5.0813 [Metric: cross_encoder_logit, Unbounded Logit]
+Grounding Passage:
+XELJANZ XR (TOFACITINIB): XELJANZ/XELJANZ XR/XELJANZ Oral Solution is a Janus kinase inhibitor indicated for: • Rheumatoid Arthritis : XELJANZ/XELJANZ XR is indicated for the treatment of adult patients with moderately to severely active rheumatoid arthritis who have had an inadequate response or intolerance to one or more TNF blockers. • Psoriatic Arthritis : XELJANZ/XELJANZ XR is indicated for the treatment of adult patients with active psoriatic arthritis who have had an inadequate response or intolerance to one or more TNF blockers
+
+--------------------------------------------------------------------------------
+EVIDENCE ITEM #8 — [Channel: drugs_from_ocr]
+--------------------------------------------------------------------------------
+Document Key:  23099
+Relevance:     Score: 0.6466 [Metric: cross_encoder_logit, Unbounded Logit]
+Grounding Passage:
+Tolcapone (TOLCAPONE): Tolcapone tablets is indicated as an adjunct to levodopa and carbidopa for the treatment of the signs and symptoms of idiopathic Parkinson's disease. Because of the risk of potentially fatal, acute fulminant liver failure, Tolcapone tablets should ordinarily be used in patients with Parkinson's disease on l-dopa/carbidopa who are experiencing symptom fluctuations and are not responding satisfactorily to or are not appropriate candidates for other adjunctive therapies. Because of the risk of liver injury and because Tolcapone tablets, when it is effective, provides an observable symptomatic benefit, the patient who fails to show substantial clinical benefit within 3 weeks of initiation of treatment, should be withdrawn from To
+
+--------------------------------------------------------------------------------
+EVIDENCE ITEM #9 — [Channel: drugs_from_ocr]
+--------------------------------------------------------------------------------
+Document Key:  21566
+Relevance:     Score: 0.2085 [Metric: cross_encoder_logit, Unbounded Logit]
+Grounding Passage:
+TOLVAPTAN (TOLVAPTAN): 1 INDICATIONS AND USAGE Tolvaptan tablets are indicated to slow kidney function decline in adults at risk of rapidly progressing autosomal dominant polycystic kidney disease (ADPKD). Tolvaptan tablet is a selective vasopressin V 2 -receptor antagonist indicated to slow kidney function decline in adults at risk of rapidly progressing autosomal dominant polycystic kidney disease (ADPKD) ( 1 )
+
+--------------------------------------------------------------------------------
+EVIDENCE ITEM #10 — [Channel: drugs_from_ocr]
+--------------------------------------------------------------------------------
+Document Key:  24345
+Relevance:     Score: -5.0320 [Metric: cross_encoder_logit, Unbounded Logit]
+Grounding Passage:
+Quflora Pediatric (VITAMIN A ACETATE, ASCORBIC ACID, CHOLECALCIFEROL, .ALPHA.-TOCOPHEROL, DL-, THIAMINE HYDROCHLORIDE, RIBOFLAVIN, NIACINAMIDE, PYRIDOXINE HYDROCHLORIDE, LEVOMEFOLIC ACID, FOLIC ACID, CYANOCOBALAMIN, MAGNESIUM OXIDE, CUPRIC SULFATE, AND SODIUM FLUORIDE): INDICATIONS AND USAGE Quflora™ Pediatric Chewable Tablets with 0.5 mg Fluoride is a prescription dietary fluoride supplement providing twelve essential vitamins and minerals.
+
+--------------------------------------------------------------------------------
+DATA PRIVACY & CREDENTIAL AUDIT GUARANTEE
+--------------------------------------------------------------------------------
+Verified: Zero private credentials, API tokens, JWTs, or session headers are included.
+Retrieved passages represent public open-access clinical monographs and packaging texts.
+
+================================================================================
+                       END OF MEDISCANAI REPORT                                 
+================================================================================

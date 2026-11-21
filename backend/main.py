@@ -253,6 +253,9 @@ async def analyze(
     text: Optional[str] = Form(None),
     image: Optional[UploadFile] = File(None),
     audio: Optional[List[UploadFile]] = File(None),
+    ocr_engine: Optional[str] = Form("apple_vision"),
+    client_ocr_text: Optional[str] = Form(None),
+    ocr_duration_ms: Optional[int] = Form(None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
@@ -290,6 +293,12 @@ async def analyze(
 
     # 2. Input Bounds Validation
     validate_text_length(text)
+
+    if ocr_engine and ocr_engine not in ("apple_vision", "paddleocr"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported ocr_engine '{ocr_engine}'. Allowed values are 'apple_vision' or 'paddleocr'."
+        )
 
     if audio and len(audio) > settings.MAX_AUDIO_CLIPS_COUNT:
         raise HTTPException(
@@ -367,19 +376,46 @@ async def analyze(
                 shutil.copyfileobj(image.file, f_out)
             logger.info("Medicine image validated and prepared.")
 
-        # 6. Validation: Ensure we have some text or image context
-        if not combined_symptoms and not temp_image_path:
+        # 6. Validation: Ensure we have some text, image, or client OCR context
+        clean_text = (text or "").strip()
+        has_client_ocr = bool(client_ocr_text and client_ocr_text.strip())
+
+        if not clean_text and not temp_image_path and not has_client_ocr and not combined_symptoms:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="At least symptom text, recorded audio, or a medicine image must be provided."
             )
 
+        # Determine analysis intent and single-engine execution routing
+        if temp_image_path or has_client_ocr:
+            if not clean_text and not (audio and len(audio) > 0):
+                analysis_intent = "IMAGE_ONLY"
+                symptoms_input = ""
+            else:
+                analysis_intent = "COMBINED"
+                symptoms_input = combined_symptoms
+        else:
+            analysis_intent = "SYMPTOM_ONLY"
+            symptoms_input = combined_symptoms
+
+        if ocr_engine == "apple_vision":
+            ocr_text_override = client_ocr_text if has_client_ocr else None
+            ocr_diag_engine = "apple_vision"
+            ocr_diag_location = "on_device"
+            ocr_diag_duration = ocr_duration_ms or 0
+        else:
+            # paddleocr requested: ignore client OCR text to enforce single backend engine execution
+            ocr_text_override = None
+            ocr_diag_engine = "paddleocr"
+            ocr_diag_location = "backend_server"
+            ocr_diag_duration = None
+
         # Determine modality
-        has_text = bool(text and text.strip())
+        has_text = bool(clean_text)
         has_image = bool(temp_image_path)
         has_audio = bool(audio and len(audio) > 0)
         modality_count = sum([has_text, has_image, has_audio])
-        if modality_count > 1:
+        if modality_count > 1 or analysis_intent == "COMBINED":
             modality = "multimodal"
         elif has_image:
             modality = "image"
@@ -392,23 +428,41 @@ async def analyze(
         pipeline = get_pipeline()
         request_id = getattr(request.state, "request_id", "unknown")
         logger.info(
-            "Executing clinical pipeline for user ID %d [modality: %s] "
-            "[llm_mode: %s] [request_id: %s] in worker thread...",
-            current_user.id, modality, llm_mode, request_id
+            "Executing clinical pipeline for user ID %d [modality: %s] [intent: %s] "
+            "[ocr_engine: %s] [llm_mode: %s] [request_id: %s] in worker thread...",
+            current_user.id, modality, analysis_intent, ocr_diag_engine, llm_mode, request_id
         )
 
         t_rag_start = time.perf_counter()
         result = await asyncio.to_thread(
             pipeline.run,
-            user_text=combined_symptoms,
+            user_text=symptoms_input,
             image_path=temp_image_path,
-            llm_mode=llm_mode
+            llm_mode=llm_mode,
+            ocr_text_override=ocr_text_override,
+            analysis_intent=analysis_intent
         )
-        stage_timings["rag_pipeline_ms"] = int((time.perf_counter() - t_rag_start) * 1000)
+        total_pipeline_ms = int((time.perf_counter() - t_rag_start) * 1000)
 
         # Merge fine-grained pipeline timings from core.py
         pipeline_inner = result.pop("pipeline_timings", {})
         stage_timings.update(pipeline_inner)
+
+        if ocr_engine == "apple_vision" and ocr_duration_ms is not None:
+            stage_timings["ocr_total_ms"] = ocr_duration_ms
+
+        # Non-confusing, non-overlapping telemetry breakdown
+        retrieval_ms = (
+            stage_timings.get("retrieval_diseases_ms", 0) +
+            stage_timings.get("retrieval_drugs_ms", 0) +
+            stage_timings.get("retrieval_drug_dict_ms", 0) +
+            stage_timings.get("retrieval_drugs_from_ocr_ms", 0) +
+            stage_timings.get("retrieval_graph_ms", 0)
+        )
+        stage_timings["retrieval_total_ms"] = retrieval_ms
+        stage_timings["rag_pipeline_ms"] = retrieval_ms  # Pure retrieval phase
+        stage_timings["llm_generation_ms"] = stage_timings.get("llm_total_ms", 0)
+        stage_timings["pipeline_total_ms"] = total_pipeline_ms
 
         # Extract structured verdict headline
         structured_rep = result.get("structured_report") or result.get("card", {}).get("structured_report")
@@ -427,6 +481,19 @@ async def analyze(
                 lines = [line.strip() for line in llm_out.split("\n") if line.strip()]
                 if lines:
                     verdict_headline = lines[0].replace("#", "").replace("*", "").strip()[:500]
+
+        # Attach OCR diagnostics to summary card
+        ocr_diagnostics = {
+            "engine": ocr_diag_engine,
+            "location": ocr_diag_location,
+            "duration_ms": stage_timings.get("ocr_total_ms", ocr_diag_duration or 0),
+            "status": result.get("meta", {}).get("ocr_status", "SUCCESS"),
+            "fallback_occurred": result.get("meta", {}).get("ocr_status") == "FAILED"
+        }
+        if "card" in result:
+            result["card"]["ocr_diagnostics"] = ocr_diagnostics
+            if "structured_report" in result["card"] and result["card"]["structured_report"]:
+                result["card"]["structured_report"]["ocr_diagnostics"] = ocr_diagnostics
 
         # 8. Persist Analysis Record (Data-Minimized)
         t_persist_start = time.perf_counter()

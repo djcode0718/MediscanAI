@@ -290,6 +290,7 @@ class Pipeline:
         return_trace: bool = False,
         ocr_text_override: Optional[str] = None,
         gen_params: Optional[GenerationParams] = None,
+        analysis_intent: Optional[str] = None,
     ) -> Dict[str, Any]:
         _t_pipeline_start = time.perf_counter()
         pipeline_timings: Dict[str, int] = {}
@@ -310,6 +311,7 @@ class Pipeline:
 
         print("\n🔍 [RAG CORE] Running MediScanAI Core Pipeline...")
         user_norm = normalize_text(user_text or "")
+        is_image_only = (analysis_intent == "IMAGE_ONLY") or (bool(image_path or ocr_text_override) and not user_norm)
         ocr_text = ""
         ocr_failed = False
         ocr_error_type = None
@@ -507,13 +509,13 @@ class Pipeline:
                 skip_disease_search = True
                 print(f"   ℹ️ [Routing v2] Intent detected as '{detected_intent}'. Skipping disease index search for medicine/probe query.")
 
-        # SEMANTIC SAFEGUARD: If user_norm is empty (image-only scan), do NOT query disease or symptom drug indexes
-        if not user_norm:
+        # SEMANTIC SAFEGUARD: If image-only scan or no symptoms, do NOT query disease or symptom drug indexes
+        if is_image_only or not user_norm:
             diseases_retrieved = []
             drugs_retrieved = []
             pipeline_timings["retrieval_diseases_ms"] = 0
             pipeline_timings["retrieval_drugs_ms"] = 0
-            print("   ℹ️ [Retrieval] No clinical symptom text provided. Skipping disease & symptom-drug index search to prevent unrelated matches.")
+            print("   ℹ️ [Retrieval] Image-only analysis intent. Skipping disease & symptom-drug index search to prevent unrelated matches.")
         else:
             print(f"🔎 [Retrieval] Running Hybrid Search (FAISS + BM25 + RRF + Cross-Encoder) for symptom query ({len(user_norm)} chars)...")
             if not skip_disease_search:
@@ -811,7 +813,7 @@ class Pipeline:
                 settings=self.settings,
             )
         else:
-            if not user_norm and ocr_text:
+            if is_image_only and ocr_text:
                 print("📝 [Prompt] Assembling Image-Only Medicine Inspection prompt template...")
                 full_prompt = IMAGE_ONLY_PROMPT_TEMPLATE.format(
                     ocr_text=ocr_text,
@@ -913,6 +915,7 @@ class Pipeline:
             retrievals=all_retrievals,
             meta=card_meta,
             llm_provider=provider_label,
+            is_image_only=is_image_only
         )
 
         card = build_summary_card(
