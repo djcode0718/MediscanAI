@@ -242,3 +242,16 @@ public final class NetworkClient: NetworkClientProtocol {
 public struct EmptyResponse: Codable, Equatable {
     public init() {}
 }
+
+// MARK: - Voice Transcription Convenience Extension
+
+extension NetworkClientProtocol {
+    public func transcribeAudio(fileData: Data, filename: String = "voice_input.m4a") async throws -> TranscriptionResponse {
+        let payload = AnalysisUploadPayload(
+            audioClips: [
+                MultipartFileItem(fieldName: "file", filename: filename, mimeType: "audio/m4a", data: fileData)
+            ]
+        )
+        return try await sendMultipart(endpoint: .transcribe, payload: payload, responseType: TranscriptionResponse.self)
+    }
+}

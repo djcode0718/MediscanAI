@@ -574,7 +574,34 @@ public struct AnalysisDeleteResponse: Codable, Equatable {
     }
 }
 
-// MARK: - Convenience conversion from persisted AnalysisDetailResponse
+// MARK: - Voice Transcription Response (POST /api/transcribe)
+
+public struct TranscriptionResponse: Codable, Equatable, Sendable {
+    public let text: String
+    public let language: String
+    public let durationMs: Int
+    public let inferenceMs: Int
+
+    public init(
+        text: String,
+        language: String = "en",
+        durationMs: Int = 0,
+        inferenceMs: Int = 0
+    ) {
+        self.text = text
+        self.language = language
+        self.durationMs = durationMs
+        self.inferenceMs = inferenceMs
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case text
+        case language
+        case durationMs = "duration_ms"
+        case inferenceMs = "inference_ms"
+    }
+}
+
 
 extension AnalysisResultResponse {
     public init(from detail: AnalysisDetailResponse) {

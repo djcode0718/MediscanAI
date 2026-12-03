@@ -36,10 +36,17 @@ public struct HomeView: View {
                 await viewModel.loadRecentActivity()
             }
             .sheet(isPresented: $isShowingSymptomSheet) {
-                SymptomComposerPlaceholderSheet()
+                SymptomComposerView(
+                    networkClient: environment.networkClient,
+                    authManager: environment.authManager
+                )
             }
             .sheet(isPresented: $isShowingVoiceSheet) {
-                VoiceRecordingPlaceholderSheet()
+                SymptomComposerView(
+                    networkClient: environment.networkClient,
+                    authManager: environment.authManager,
+                    startWithVoiceRecording: true
+                )
             }
             .sheet(item: $selectedAnalysis) { item in
                 AnalysisDetailPlaceholderSheet(item: item)

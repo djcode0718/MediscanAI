@@ -15,6 +15,7 @@ public enum APIEndpoint: Equatable {
 
     // Multimodal Analysis Endpoint
     case analyze
+    case transcribe
 
     // Analysis History & Management Endpoints
     case analysesList(limit: Int = 20, offset: Int = 0)
@@ -26,7 +27,7 @@ public enum APIEndpoint: Equatable {
         switch self {
         case .root, .health, .ready, .authMe, .analysesList, .analysisDetail:
             return .get
-        case .authRegister, .authLogin, .analyze:
+        case .authRegister, .authLogin, .analyze, .transcribe:
             return .post
         case .analysisDelete:
             return .delete
@@ -50,6 +51,8 @@ public enum APIEndpoint: Equatable {
             return "/api/auth/me"
         case .analyze:
             return "/api/analyze"
+        case .transcribe:
+            return "/api/transcribe"
         case .analysesList:
             return "/api/analyses"
         case .analysisDetail(let id):
@@ -77,7 +80,7 @@ public enum APIEndpoint: Equatable {
         switch self {
         case .root, .health, .ready, .authRegister, .authLogin:
             return false
-        case .authMe, .analyze, .analysesList, .analysisDetail, .analysisDelete:
+        case .authMe, .analyze, .transcribe, .analysesList, .analysisDetail, .analysisDelete:
             return true
         }
     }
@@ -87,6 +90,8 @@ public enum APIEndpoint: Equatable {
         switch self {
         case .analyze:
             return 120.0 // Heavy multimodal RAG inference pipeline
+        case .transcribe:
+            return 60.0  // Speech-to-text inference
         default:
             return 15.0  // Standard request timeout
         }
