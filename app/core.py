@@ -180,7 +180,7 @@ from app.ocr import extract_text_from_image, ocr_text_join
 from app.retriever import MultiRetriever
 from app.llm import generate_with_mode, generate_with_mode_meta, GenerationParams
 from app.utils import normalize_text, normalize_disease_chunk_id
-from app.prompt import ANALYSIS_PROMPT_TEMPLATE, IMAGE_ONLY_PROMPT_TEMPLATE
+from app.prompt import ANALYSIS_PROMPT_TEMPLATE, IMAGE_ONLY_PROMPT_TEMPLATE, SYMPTOM_ONLY_PROMPT_TEMPLATE
 from app.formatter import build_summary_card
 from app.medicine_extractor import extract_medicine_candidates
 from app.structured_report import build_structured_report
@@ -872,6 +872,12 @@ class Pipeline:
                     ocr_text=ocr_text,
                     retrievals_for_ocr_text=formatted_ocr_retrievals
                 )
+            elif active_scenario == "SYMPTOM_ONLY":
+                print("📝 [Prompt] Assembling Symptom-Only Clinical Assessment prompt template...")
+                full_prompt = SYMPTOM_ONLY_PROMPT_TEMPLATE.format(
+                    user_text=user_text,
+                    retrievals_for_user_text=formatted_user_retrievals
+                )
             else:
                 print("📝 [Prompt] Assembling context-grounded prompt template...")
                 full_prompt = ANALYSIS_PROMPT_TEMPLATE.format(
@@ -968,7 +974,8 @@ class Pipeline:
             retrievals=all_retrievals,
             meta=card_meta,
             llm_provider=provider_label,
-            is_image_only=is_image_only
+            is_image_only=is_image_only,
+            analysis_intent=active_scenario,
         )
 
         card = build_summary_card(

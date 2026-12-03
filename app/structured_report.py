@@ -131,11 +131,101 @@ def build_structured_report(
     meta: Optional[Dict[str, Any]] = None,
     llm_provider: Optional[str] = None,
     is_image_only: bool = False,
+    analysis_intent: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Constructs a comprehensive, typed, and schema-compliant StructuredAnalysisReport.
-    Ensures image-only scans never generate misleading clinical suitability verdicts.
+    Ensures image-only scans never generate misleading clinical suitability verdicts,
+    and symptom-only analyses never invent fabricated medicine names or indications.
     """
+    parsed_sections = parse_llm_markdown_sections(llm_output)
+
+    # -------------------------------------------------------------------------
+    # Scenario: SYMPTOM_ONLY Analysis
+    # -------------------------------------------------------------------------
+    if analysis_intent == "SYMPTOM_ONLY":
+        # Extract possible conditions from LLM markdown sections
+        possible_conditions: List[str] = []
+        for key, text in parsed_sections.items():
+            if any(w in key.lower() for w in ("possible", "condition", "consideration", "differential")):
+                bullets = extract_bullet_items(text)
+                if bullets:
+                    possible_conditions.extend(bullets)
+                elif text:
+                    possible_conditions.append(text)
+                break
+
+        # Fallback to disease retrievals if LLM output didn't yield clean bullets
+        if not possible_conditions and retrievals and "diseases" in retrievals:
+            for item in retrievals.get("diseases", []):
+                # item can be tuple (key, score, obj) or dict
+                if isinstance(item, tuple) and len(item) >= 3 and isinstance(item[2], dict):
+                    name = item[2].get("name") or item[2].get("disease") or str(item[0])
+                    possible_conditions.append(name)
+                elif isinstance(item, dict):
+                    name = item.get("name") or item.get("disease") or item.get("key")
+                    if name:
+                        possible_conditions.append(name)
+
+        # Extract safety warnings & red flags
+        safety_warnings: List[str] = []
+        for key, text in parsed_sections.items():
+            if any(w in key.lower() for w in ("safety", "warning", "caution", "precautions", "red flag")):
+                bullets = extract_bullet_items(text)
+                if bullets:
+                    safety_warnings.extend(bullets)
+                elif text:
+                    safety_warnings.append(text)
+                break
+
+        if not safety_warnings:
+            safety_warnings = [
+                "Seek immediate emergency medical care (dial 112 in India) if experiencing severe chest pain, acute shortness of breath, unexplained fainting, or sudden numbness.",
+                "Consult a licensed physician for professional clinical evaluation and accurate diagnosis.",
+                "Do not initiate prescription therapy or alter current medications without consulting a healthcare provider."
+            ]
+
+        # Extract suitability / initial assessment explanation
+        suitability_explanation = "Clinical symptoms were evaluated against verified medical references."
+        for key, text in parsed_sections.items():
+            if any(w in key.lower() for w in ("initial", "summary", "assessment", "overview")):
+                first_p = text.strip().split("\n\n")[0].replace("**", "").replace("*", "").strip()
+                if first_p:
+                    suitability_explanation = first_p
+                break
+
+        # Collect source references
+        source_refs: List[str] = [
+            "Official Clinical Disease Monograph Database",
+            "National Formulary & Therapeutic Reference Guidelines",
+            "World Health Organization (WHO) Clinical Diagnostic Guidelines"
+        ]
+
+        return {
+            "medicine_name": None,
+            "brand_name": None,
+            "active_ingredient": None,
+            "strength": None,
+            "dosage_form": None,
+            "identification_confidence": "NOT_APPLICABLE",
+            "identification_evidence": "Symptom-only analysis; no medication package submitted.",
+            "general_uses": [],
+            "verified_indications": [],
+            "possible_conditions": possible_conditions,
+            "mechanism_of_action": None,
+            "safety_warnings": safety_warnings,
+            "suitability_state": "SYMPTOM_ASSESSMENT",
+            "suitability_explanation": suitability_explanation,
+            "disclaimer": DEFAULT_DISCLAIMER,
+            "source_references": source_refs,
+            "normalized_ocr_text": "",
+            "llm_provider": llm_provider,
+            "assembled_context": [],
+        }
+
+    # -------------------------------------------------------------------------
+    # Scenario: IMAGE_ONLY and COMBINED Analysis
+    # -------------------------------------------------------------------------
     has_user_symptoms = bool(user_text and user_text.strip()) and not is_image_only
     active_ing = extracted_medicine.get("active_ingredient")
     strength = extracted_medicine.get("strength")

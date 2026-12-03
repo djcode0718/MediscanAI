@@ -111,7 +111,7 @@ class TestScenarioRetrievalExecution:
         assert len(calls) == 2  # exactly 2 retrieval calls
 
         report = res["card"]["structured_report"]
-        assert report["suitability_state"] == "ASSESSED_WITH_LIMITATIONS"
+        assert report["suitability_state"] == "SYMPTOM_ASSESSMENT"
 
     def test_combined_exact_budget_allocation(self, monkeypatch):
         """COMBINED must retrieve exactly: diseases=2, drugs=1, drug_dict=1, drugs_from_ocr=2 (total 6)."""

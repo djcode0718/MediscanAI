@@ -472,12 +472,19 @@ async def analyze(
         structured_rep = result.get("structured_report") or result.get("card", {}).get("structured_report")
         verdict_headline = None
         if structured_rep:
-            med_name = structured_rep.get("medicine_name") or "Medicine"
-            s_state = structured_rep.get("suitability_state", "NOT_ASSESSED")
-            if s_state == "NOT_ASSESSED":
-                verdict_headline = f"{med_name} — Personal suitability not assessed"
+            if analysis_intent == "SYMPTOM_ONLY":
+                expl = structured_rep.get("suitability_explanation")
+                if expl and len(expl) < 120:
+                    verdict_headline = f"Symptom Assessment — {expl}"
+                else:
+                    verdict_headline = "Symptom Assessment — Clinical Evaluation"
             else:
-                verdict_headline = f"{med_name} — {s_state}"
+                med_name = structured_rep.get("medicine_name") or "Medicine"
+                s_state = structured_rep.get("suitability_state", "NOT_ASSESSED")
+                if s_state == "NOT_ASSESSED":
+                    verdict_headline = f"{med_name} — Personal suitability not assessed"
+                else:
+                    verdict_headline = f"{med_name} — {s_state}"
 
         if not verdict_headline:
             llm_out = result.get("card", {}).get("llm_output", "")
@@ -522,6 +529,11 @@ async def analyze(
         result["analysis_id"] = analysis.id
         result["verdict"] = verdict_headline
         result["timings"] = stage_timings
+        result["modality"] = modality
+        result["analysis_intent"] = analysis_intent
+        if "card" in result and isinstance(result["card"], dict):
+            result["card"]["modality"] = modality
+            result["card"]["analysis_intent"] = analysis_intent
 
         # 9. Record Operational Audit Event
         record_audit_event(
