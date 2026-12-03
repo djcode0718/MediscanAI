@@ -86,14 +86,11 @@ final class HomeNavigationUITests: XCTestCase {
         XCTAssertTrue(enterSymptoms.waitForExistence(timeout: 5.0))
         enterSymptoms.tap()
 
-        let symptomSheet = app.otherElements["SymptomComposerPlaceholderSheet"]
-        XCTAssertTrue(symptomSheet.waitForExistence(timeout: 3.0), "Enter symptoms sheet should open.")
+        let composerCancel = app.buttons["SymptomComposerCancelButton"]
+        XCTAssertTrue(composerCancel.waitForExistence(timeout: 5.0), "Unified SymptomComposerView should open with Cancel button.")
+        composerCancel.tap()
 
-        let doneButton = app.buttons["SymptomComposer_DoneButton"]
-        XCTAssertTrue(doneButton.exists)
-        doneButton.tap()
-
-        XCTAssertFalse(symptomSheet.waitForExistence(timeout: 2.0), "Sheet should dismiss.")
+        XCTAssertTrue(enterSymptoms.waitForExistence(timeout: 3.0), "Home screen should be visible after dismissing composer.")
     }
 
     func testSecondaryQuickActionVoiceRecordingOpensSheet() throws {
@@ -103,14 +100,11 @@ final class HomeNavigationUITests: XCTestCase {
         XCTAssertTrue(voiceRecording.waitForExistence(timeout: 5.0))
         voiceRecording.tap()
 
-        let voiceSheet = app.otherElements["VoiceRecordingPlaceholderSheet"]
-        XCTAssertTrue(voiceSheet.waitForExistence(timeout: 3.0), "Voice recording sheet should open.")
+        let composerCancel = app.buttons["SymptomComposerCancelButton"]
+        XCTAssertTrue(composerCancel.waitForExistence(timeout: 5.0), "Voice quick action should open unified SymptomComposerView.")
+        composerCancel.tap()
 
-        let doneButton = app.buttons["VoiceRecording_DoneButton"]
-        XCTAssertTrue(doneButton.exists)
-        doneButton.tap()
-
-        XCTAssertFalse(voiceSheet.waitForExistence(timeout: 2.0), "Sheet should dismiss.")
+        XCTAssertTrue(voiceRecording.waitForExistence(timeout: 3.0), "Home screen should be visible after dismissing composer.")
     }
 
     // MARK: - 4. View All Switches to History Tab (NAV-04)

@@ -43,9 +43,17 @@ public final class AppEnvironment {
         self.keychain = keychain
         self.networkMonitor = networkMonitor
 
+        #if DEBUG
+        let defaultTransport: NetworkTransport = ProcessInfo.processInfo.arguments.contains("-UITest_AuthenticatedUser")
+            ? UITestStubNetworkTransport()
+            : URLSessionTransport()
+        #else
+        let defaultTransport: NetworkTransport = URLSessionTransport()
+        #endif
+
         let client = networkClient ?? NetworkClient(
             configuration: networkConfiguration,
-            transport: URLSessionTransport(),
+            transport: defaultTransport,
             authProvider: authProvider
         )
         self.networkClient = client
@@ -72,3 +80,34 @@ public final class AppEnvironment {
         }
     }
 }
+
+#if DEBUG
+/// Deterministic local transport used exclusively when `-UITest_AuthenticatedUser`
+/// is passed in XCUITests, preventing live localhost backend 401 responses from
+/// evicting the mocked UI test session.
+private final class UITestStubNetworkTransport: NetworkTransport {
+    func execute(request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let url = request.url ?? URL(string: "http://127.0.0.1:8000/")!
+        let path = url.path
+        let jsonString: String
+
+        if path.contains("/api/analyses") {
+            jsonString = #"{"items":[],"total":0,"limit":3,"offset":0}"#
+        } else if path.contains("/api/health") {
+            jsonString = #"{"status":"alive","app":"MediScanAI","environment":"uitest","timestamp":1700000000}"#
+        } else if path.contains("/api/ready") {
+            jsonString = #"{"status":"ready","app":"MediScanAI","environment":"uitest","components":{"database":"connected","models_loaded":"ready","ocr_prewarmed":"ready"}}"#
+        } else {
+            jsonString = "{}"
+        }
+
+        let response = HTTPURLResponse(
+            url: url,
+            statusCode: 200,
+            httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Type": "application/json"]
+        )!
+        return (Data(jsonString.utf8), response)
+    }
+}
+#endif
