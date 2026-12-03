@@ -1,21 +1,8 @@
 import sys
 import os
 import tempfile
-import types
 
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-
-# Compatibility shims for paddlex on environments with modern langchain
-try:
-    import langchain_community.docstore.document
-    import langchain_text_splitters
-    m1 = types.ModuleType("langchain.docstore")
-    m1.document = langchain_community.docstore.document
-    sys.modules["langchain.docstore"] = m1
-    sys.modules["langchain.docstore.document"] = langchain_community.docstore.document
-    sys.modules["langchain.text_splitter"] = langchain_text_splitters
-except ImportError:
-    pass
 
 import cv2
 import numpy as np

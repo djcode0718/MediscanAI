@@ -391,14 +391,14 @@ def test_validate_and_sanitize_claims():
     assert "Atrial fibrillation includes dizziness." in res3
     assert "Coronary atherosclerosis includes chest pain." in res3
 
-    # 5. Normalizes universal negative illness assertions
+    # 5. Normalizes universal negative illness assertions (A6.1 sanitizer flag)
     raw5 = "No medical illness was identified in the available sources."
-    res5 = validate_and_sanitize_claims(raw5)
+    res5 = validate_and_sanitize_claims(raw5, sanitizer_a61=True)
     assert "The available sources do not list overlapping conditions for the described symptoms." in res5
 
-    # 6. Normalizes unanswerable entity probe claims
+    # 6. Normalizes unanswerable entity probe claims (A6.1 sanitizer flag)
     raw6 = "The requested medication information about Xanthroflurane inhalation could not be verified."
-    res6 = validate_and_sanitize_claims(raw6)
+    res6 = validate_and_sanitize_claims(raw6, sanitizer_a61=True)
     assert res6 == "The requested clinical information could not be verified from the available sources."
 
 
@@ -498,7 +498,7 @@ def test_cross_field_indication_contamination_guard():
 
     # Model falsely attributing disease chunk name to drug with Rx Only*
     hallucinated = "Strophanthus (STROPHANTHUS) 20mg is labeled for treatment of Induced Abortion. [E2]"
-    sanitized = validate_and_sanitize_claims(hallucinated, valid_evidence_tags=["[E2]"], evidence_items=evidence_items)
+    sanitized = validate_and_sanitize_claims(hallucinated, valid_evidence_tags=["[E2]"], evidence_items=evidence_items, sanitizer_a61=True)
     assert "Induced Abortion" not in sanitized
     assert "Strophanthus evidence does not state labeled indications in the available sources. [E2]" in sanitized
 
@@ -513,7 +513,7 @@ def test_negative_disclaimer_sanitization_and_alternatives_normalizer():
         "### Suggested Alternatives\n"
         "None identified in the available sources."
     )
-    sanitized1 = validate_and_sanitize_claims(raw1)
+    sanitized1 = validate_and_sanitize_claims(raw1, sanitizer_a61=True)
     assert "None identified in the available sources." not in sanitized1
     assert "### Suggested Alternatives\nNot applicable." in sanitized1
 
@@ -522,17 +522,17 @@ def test_negative_disclaimer_sanitization_and_alternatives_normalizer():
         "Malignant neoplasm of breast is documented with overlapping symptoms: dyspnea. [E1]\n"
         "No other conditions were identified in the available sources."
     )
-    sanitized2 = validate_and_sanitize_claims(raw2)
+    sanitized2 = validate_and_sanitize_claims(raw2, sanitizer_a61=True)
     assert "No other conditions were identified" not in sanitized2
 
     # Case 3: "No alternative conditions were identified in the available sources."
     raw3 = "No alternative conditions were identified in the available sources."
-    sanitized3 = validate_and_sanitize_claims(raw3)
+    sanitized3 = validate_and_sanitize_claims(raw3, sanitizer_a61=True)
     assert sanitized3 == ""
 
     # Case 4: "No other medical illness was identified in the available sources as causing these symptoms."
     raw4 = "No other medical illness was identified in the available sources as causing these symptoms."
-    sanitized4 = validate_and_sanitize_claims(raw4)
+    sanitized4 = validate_and_sanitize_claims(raw4, sanitizer_a61=True)
     assert sanitized4 == ""
 
 
@@ -541,19 +541,19 @@ def test_physical_container_phrasing_normalizer():
 
     # Case 1: Named scanned medicine with generic
     raw1 = "The scanned medicine, AMVUTTRA (VUTRISIRAN), contains VUTRISIRAN SODIUM as its active ingredient."
-    sanitized1 = validate_and_sanitize_claims(raw1)
+    sanitized1 = validate_and_sanitize_claims(raw1, sanitizer_a61=True)
     assert "The scanned medicine" not in sanitized1
     assert "AMVUTTRA (VUTRISIRAN) label evidence lists active ingredients: VUTRISIRAN SODIUM" in sanitized1
 
     # Case 2: Named scanned medicine single entity
     raw2 = "The scanned medicine, Pentoxifylline, contains PENTOXIFYLLINE as its active ingredient and is indicated to improve blood flow."
-    sanitized2 = validate_and_sanitize_claims(raw2)
+    sanitized2 = validate_and_sanitize_claims(raw2, sanitizer_a61=True)
     assert "The scanned medicine" not in sanitized2
     assert "Pentoxifylline label evidence lists active ingredients: PENTOXIFYLLINE and is indicated to improve blood flow." in sanitized2
 
     # Case 3: Generic scanned medicine without name
     raw3 = "The scanned medicine contains PENTOXIFYLLINE as its active ingredient."
-    sanitized3 = validate_and_sanitize_claims(raw3)
+    sanitized3 = validate_and_sanitize_claims(raw3, sanitizer_a61=True)
     assert "The scanned medicine contains" not in sanitized3
     assert "Label evidence lists active ingredients: PENTOXIFYLLINE." in sanitized3
 
