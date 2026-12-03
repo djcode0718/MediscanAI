@@ -25,7 +25,7 @@ from backend.core.upload_validator import (
     generate_safe_temp_path
 )
 from backend.core.rate_limiter import check_rate_limit
-from backend.core.concurrency import slot_manager
+from backend.core.concurrency import slot_manager, AnalysisSlotManager
 from backend.core.audit import record_audit_event
 from app.core import Pipeline
 from app.whisper import WhisperTranscriber
@@ -646,6 +646,145 @@ async def analyze(
                     os.remove(path)
                 except Exception as ex:
                     logger.warning(f"Failed to remove temp file {path}: {ex}")
+
+
+# Dedicated concurrency limiter for audio transcription workloads
+transcribe_slot_manager = AnalysisSlotManager(max_concurrent=settings.MAX_CONCURRENT_TRANSCRIBES)
+
+
+@app.post("/api/transcribe")
+async def transcribe_audio(
+    request: Request,
+    file: Optional[UploadFile] = File(None),
+    audio: Optional[UploadFile] = File(None),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db)
+):
+    """
+    Dedicated endpoint for audio transcription using process-wide Faster-Whisper singleton.
+    Accepts an audio file (e.g. m4a, wav, mp3, ogg, webm), runs non-blocking STT inference,
+    and returns transcript text with duration, language, and inference latency metadata.
+
+    Strict boundary: Performs transcription ONLY. No RAG retrieval, no LLM inference,
+    and no database analysis record creation.
+    """
+    upload_file = file or audio
+    if not upload_file or not upload_file.filename:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Audio file is required for transcription."
+        )
+
+    # 1. Rate Limiting Check
+    rate_key = f"transcribe:{current_user.id}"
+    is_allowed, retry_after = check_rate_limit(
+        rate_key,
+        settings.RATE_LIMIT_TRANSCRIBE_PER_MINUTE,
+        window_seconds=60
+    )
+    if not is_allowed:
+        record_audit_event(
+            event_type="RATE_LIMIT_EXCEEDED",
+            user_id=current_user.id,
+            ip_address=request.client.host if request.client else None,
+            user_agent=request.headers.get("user-agent"),
+            metadata={"endpoint": "/api/transcribe", "limit_per_min": settings.RATE_LIMIT_TRANSCRIBE_PER_MINUTE},
+            db=db
+        )
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Rate limit exceeded. Please wait {retry_after} seconds before submitting another transcription.",
+            headers={"Retry-After": str(retry_after)}
+        )
+
+    # 2. File Signature & Size Validation
+    validate_audio_file(upload_file)
+
+    # 3. Concurrency Protection
+    if not transcribe_slot_manager.try_acquire():
+        record_audit_event(
+            event_type="CONCURRENCY_LIMIT_EXCEEDED",
+            user_id=current_user.id,
+            ip_address=request.client.host if request.client else None,
+            user_agent=request.headers.get("user-agent"),
+            metadata={"endpoint": "/api/transcribe", "max_concurrent": settings.MAX_CONCURRENT_TRANSCRIBES},
+            db=db
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="MediScanAI is currently processing maximum concurrent audio transcriptions. Please try again shortly.",
+            headers={"Retry-After": "5"}
+        )
+
+    temp_audio_path = None
+    slot_acquired = True
+    thread_dispatched = False
+
+    try:
+        suffix = os.path.splitext(upload_file.filename)[1].lower() or ".m4a"
+        temp_audio_path = generate_safe_temp_path(suffix)
+
+        # Bounded streaming write in 1MB chunks to avoid memory spikes
+        chunk_size = 1024 * 1024
+        with open(temp_audio_path, "wb") as f_out:
+            while True:
+                chunk = await upload_file.read(chunk_size)
+                if not chunk:
+                    break
+                f_out.write(chunk)
+
+        transcriber = get_transcriber()
+
+        def _worker_transcribe_and_cleanup(audio_path: str):
+            """
+            Worker-thread execution wrapper that guarantees the concurrency slot
+            and temporary file are retained until inference actually finishes,
+            preventing premature slot release or file deletion upon asyncio task cancellation.
+            """
+            try:
+                return transcriber.transcribe_with_meta(audio_path)
+            finally:
+                transcribe_slot_manager.release()
+                if audio_path and os.path.exists(audio_path):
+                    try:
+                        os.remove(audio_path)
+                    except Exception as ex:
+                        logger.warning(f"Failed to remove temp audio file {audio_path}: {ex}")
+
+        thread_dispatched = True
+        result = await asyncio.to_thread(_worker_transcribe_and_cleanup, temp_audio_path)
+
+        return {
+            "text": result.get("text", ""),
+            "language": result.get("language", "en"),
+            "duration_ms": result.get("duration_ms", 0),
+            "inference_ms": result.get("inference_ms", 0)
+        }
+
+    except HTTPException:
+        raise
+    except asyncio.CancelledError:
+        logger.warning(
+            "Transcription request task was cancelled (e.g. client disconnect/timeout). "
+            "Worker thread will safely complete inference, release slot, and cleanup audio file."
+        )
+        raise
+    except Exception as e:
+        logger.error(f"Error in audio transcription execution: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to transcribe audio. Please try again later."
+        )
+
+    finally:
+        # If worker thread was NOT dispatched, outer coroutine handles slot and file cleanup
+        if slot_acquired and not thread_dispatched:
+            transcribe_slot_manager.release()
+        if not thread_dispatched and temp_audio_path and os.path.exists(temp_audio_path):
+            try:
+                os.remove(temp_audio_path)
+            except Exception as ex:
+                logger.warning(f"Failed to remove temp audio file {temp_audio_path}: {ex}")
 
 
 if __name__ == "__main__":
