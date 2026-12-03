@@ -1,5 +1,26 @@
 import SwiftUI
 
+// MARK: - Native Share Presenter (Prevents sheet-in-sheet presentation blanking)
+
+@MainActor
+public enum SharePresenter {
+    public static func present(items: [Any]) {
+        guard let windowScene = UIApplication.shared.connectedScenes.first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene ?? UIApplication.shared.connectedScenes.first as? UIWindowScene,
+              let rootVC = windowScene.windows.first(where: { $0.isKeyWindow })?.rootViewController else { return }
+        var topVC = rootVC
+        while let presented = topVC.presentedViewController {
+            topVC = presented
+        }
+        let activityVC = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        if let popover = activityVC.popoverPresentationController {
+            popover.sourceView = topVC.view
+            popover.sourceRect = CGRect(x: topVC.view.bounds.midX, y: topVC.view.bounds.midY, width: 0, height: 0)
+            popover.permittedArrowDirections = []
+        }
+        topVC.present(activityVC, animated: true)
+    }
+}
+
 // MARK: - Native Analysis Result View (Phase 7 Monochromatic OLED Design System)
 
 public struct AnalysisResultView: View {
@@ -7,8 +28,27 @@ public struct AnalysisResultView: View {
     public let onDismiss: () -> Void
 
     @State private var isDiagnosticsExpanded: Bool = false
-    @State private var isExportSheetPresented: Bool = false
     @State private var exportFileUrl: URL? = nil
+
+    public var isSymptomOnly: Bool {
+        if let intent = result.analysisIntent?.lowercased(), intent == "symptom_only" {
+            return true
+        }
+        if let metaIntent = result.meta?.analysisIntent?.lowercased(), metaIntent == "symptom_only" {
+            return true
+        }
+        if let m = result.modality?.lowercased(), m == "text" || m == "symptom" || m == "symptom_only" {
+            return true
+        }
+        if let metaModality = result.meta?.modality?.lowercased(), metaModality == "text" || metaModality == "symptom" {
+            return true
+        }
+        let hasNoOcr = (result.card.ocrText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let hasUserText = !(result.card.userText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let ocrStatus = result.meta?.ocrStatus
+        let isOcrFailure = (ocrStatus == "FAILED" || ocrStatus == "EMPTY" || result.meta?.ocrErrorType != nil)
+        return hasNoOcr && hasUserText && !isOcrFailure
+    }
 
     public init(
         result: AnalysisResultResponse,
@@ -38,11 +78,13 @@ public struct AnalysisResultView: View {
                         // 2. Personal Clinical Suitability Card
                         clinicalSuitabilityCard
 
-                        // 3. Approved Clinical Indications
+                        // 3. Approved Clinical Indications / Possible Considerations
                         approvedUsesCard
 
-                        // 4. Mechanism of Action
-                        mechanismOfActionCard
+                        // 4. Mechanism of Action (Omitted for symptom-only analysis)
+                        if !isSymptomOnly {
+                            mechanismOfActionCard
+                        }
 
                         // 5. Important Safety Warnings & Precautions
                         safetyWarningsCard
@@ -60,25 +102,20 @@ public struct AnalysisResultView: View {
 
                         // 10. Bottom Action Button
                         AppButton(
-                            "Scan Another Medicine",
-                            icon: "camera.viewfinder",
+                            isSymptomOnly ? "New Symptom Analysis" : "Scan Another Medicine",
+                            icon: isSymptomOnly ? "text.badge.plus" : "camera.viewfinder",
                             variant: .primary,
                             fullWidth: true
                         ) {
                             onDismiss()
                         }
-                        .accessibilityIdentifier("ScanAnotherMedicineButton")
+                        .accessibilityIdentifier(isSymptomOnly ? "NewSymptomAnalysisButton" : "ScanAnotherMedicineButton")
                         .padding(.top, AppSpacing.compact)
                     }
                     .padding(.horizontal, AppSpacing.standard)
                     .padding(.top, AppSpacing.standard)
                     .padding(.bottom, AppSpacing.extraLarge)
                 }
-            }
-        }
-        .sheet(isPresented: $isExportSheetPresented) {
-            if let url = exportFileUrl {
-                ShareSheet(activityItems: [url])
             }
         }
         .accessibilityIdentifier("AnalysisResultView")
@@ -89,12 +126,12 @@ public struct AnalysisResultView: View {
     private var topNavBar: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Analysis Result")
+                Text(isSymptomOnly ? "Symptom Analysis" : "Analysis Result")
                     .font(.appHeadline)
                     .foregroundColor(AppColors.textPrimary)
 
                 if let id = result.analysisId {
-                    Text("ID #\(id) · Packaging Inspection")
+                    Text(isSymptomOnly ? "ID #\(id) · Symptom Triaging" : "ID #\(id) · Packaging Inspection")
                         .font(.appCaption2)
                         .foregroundColor(AppColors.textTertiary)
                         .monospacedDigit()
@@ -160,26 +197,44 @@ public struct AnalysisResultView: View {
 
     private var statusBadgesSection: some View {
         HStack(spacing: AppSpacing.compact) {
-            // OCR Status Badge
-            ocrStatusBadge
-
-            // Mismatch Badge if detected
-            if let mismatch = result.meta?.mismatch, !mismatch.isEmpty {
+            if isSymptomOnly {
                 HStack(spacing: AppSpacing.micro) {
-                    Image(systemName: "exclamationmark.octagon.fill")
+                    Image(systemName: "text.bubble.fill")
                         .font(.caption)
-                    Text("Packaging Discrepancy")
+                    Text("Symptom Input")
                         .font(.appCaption2)
-                        .fontWeight(.semibold)
+                        .fontWeight(.medium)
                 }
-                .foregroundColor(AppColors.statusDanger)
+                .foregroundColor(AppColors.textPrimary)
                 .padding(.horizontal, AppSpacing.compact)
                 .padding(.vertical, AppSpacing.micro)
-                .background(AppColors.statusDangerFill)
+                .background(AppColors.surfaceSecondary)
                 .clipShape(Capsule())
                 .overlay(
-                    Capsule().stroke(AppColors.statusDangerBorder, lineWidth: 1)
+                    Capsule().stroke(AppColors.borderSubtle, lineWidth: 1)
                 )
+            } else {
+                // OCR Status Badge
+                ocrStatusBadge
+
+                // Mismatch Badge if detected
+                if let mismatch = result.meta?.mismatch, !mismatch.isEmpty {
+                    HStack(spacing: AppSpacing.micro) {
+                        Image(systemName: "exclamationmark.octagon.fill")
+                            .font(.caption)
+                        Text("Packaging Discrepancy")
+                            .font(.appCaption2)
+                            .fontWeight(.semibold)
+                    }
+                    .foregroundColor(AppColors.statusDanger)
+                    .padding(.horizontal, AppSpacing.compact)
+                    .padding(.vertical, AppSpacing.micro)
+                    .background(AppColors.statusDangerFill)
+                    .clipShape(Capsule())
+                    .overlay(
+                        Capsule().stroke(AppColors.statusDangerBorder, lineWidth: 1)
+                    )
+                }
             }
 
             // Identification Confidence Badge
@@ -267,6 +322,64 @@ public struct AnalysisResultView: View {
     }
 
     private var medicineIdentificationCard: some View {
+        Group {
+            if isSymptomOnly {
+                symptomInputCard
+            } else {
+                packagingMedicineCard
+            }
+        }
+    }
+
+    private var symptomInputCard: some View {
+        VStack(alignment: .leading, spacing: AppSpacing.standard) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("REPORTED SYMPTOMS")
+                        .font(.appCaption2)
+                        .fontWeight(.bold)
+                        .foregroundColor(AppColors.textTertiary)
+                        .tracking(1.0)
+
+                    Text("Clinical Symptom Assessment")
+                        .font(.appTitle3)
+                        .fontWeight(.bold)
+                        .foregroundColor(AppColors.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer()
+
+                Image(systemName: "stethoscope")
+                    .font(.title3)
+                    .foregroundColor(AppColors.textSecondary)
+            }
+
+            AppDivider()
+
+            if let userText = result.card.userText, !userText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(userText)
+                    .font(.appBody)
+                    .foregroundColor(AppColors.textPrimary)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("ReportedSymptomsText")
+            } else {
+                Text("Clinical symptom input evaluated against pharmacopoeia monographs.")
+                    .font(.appBody)
+                    .foregroundColor(AppColors.textSecondary)
+            }
+        }
+        .padding(AppSpacing.standard)
+        .background(AppColors.surfacePrimary)
+        .clipShape(RoundedRectangle(cornerRadius: AppRadius.large))
+        .overlay(
+            RoundedRectangle(cornerRadius: AppRadius.large)
+                .stroke(AppColors.borderSubtle, lineWidth: 1)
+        )
+    }
+
+    private var packagingMedicineCard: some View {
         VStack(alignment: .leading, spacing: AppSpacing.standard) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -335,10 +448,10 @@ public struct AnalysisResultView: View {
     private var clinicalSuitabilityCard: some View {
         VStack(alignment: .leading, spacing: AppSpacing.standard) {
             HStack {
-                Image(systemName: "person.crop.circle.badge.questionmark")
+                Image(systemName: isSymptomOnly ? "stethoscope" : "person.crop.circle.badge.questionmark")
                     .foregroundColor(AppColors.textSecondary)
 
-                Text("Personal Clinical Suitability")
+                Text(isSymptomOnly ? "Clinical Evaluation" : "Personal Clinical Suitability")
                     .font(.appHeadline)
                     .foregroundColor(AppColors.textPrimary)
 
@@ -356,7 +469,7 @@ public struct AnalysisResultView: View {
 
             AppDivider()
 
-            Text(report?.suitabilityExplanation ?? "Only medicine packaging was provided. Personal suitability cannot be assessed without relevant clinical information and a qualified healthcare professional's evaluation.")
+            Text(suitabilityExplanationText)
                 .font(.appBody)
                 .foregroundColor(AppColors.textSecondary)
                 .lineSpacing(3)
@@ -372,7 +485,17 @@ public struct AnalysisResultView: View {
         )
     }
 
+    private var suitabilityExplanationText: String {
+        if isSymptomOnly {
+            return report?.suitabilityExplanation ?? "Reported symptoms evaluated against verified clinical reference data. No medication packaging was provided."
+        }
+        return report?.suitabilityExplanation ?? "Only medicine packaging was provided. Personal suitability cannot be assessed without relevant clinical information and a qualified healthcare professional's evaluation."
+    }
+
     private var suitabilityBadgeLabel: String {
+        if isSymptomOnly {
+            return "Symptom Assessment"
+        }
         guard let state = report?.suitabilityState else { return "Not assessed" }
         switch state {
         case "NOT_ASSESSED":
@@ -393,10 +516,10 @@ public struct AnalysisResultView: View {
     private var approvedUsesCard: some View {
         VStack(alignment: .leading, spacing: AppSpacing.standard) {
             HStack {
-                Image(systemName: "cross.case.fill")
+                Image(systemName: isSymptomOnly ? "cross.case.fill" : "cross.case.fill")
                     .foregroundColor(AppColors.textPrimary)
 
-                Text("What This Medicine Is Used For")
+                Text(isSymptomOnly ? "Possible Clinical Considerations" : "What This Medicine Is Used For")
                     .font(.appHeadline)
                     .foregroundColor(AppColors.textPrimary)
 
@@ -405,7 +528,28 @@ public struct AnalysisResultView: View {
 
             AppDivider()
 
-            if let indications = report?.verifiedIndications, !indications.isEmpty {
+            if isSymptomOnly {
+                let conditions = report?.possibleConditions ?? report?.generalUses ?? []
+                if !conditions.isEmpty {
+                    VStack(alignment: .leading, spacing: AppSpacing.compact) {
+                        ForEach(conditions, id: \.self) { item in
+                            HStack(alignment: .top, spacing: AppSpacing.compact) {
+                                Text("•")
+                                    .font(.appBody)
+                                    .foregroundColor(AppColors.textSecondary)
+                                Text(item)
+                                    .font(.appBody)
+                                    .foregroundColor(AppColors.textPrimary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                } else {
+                    Text("Symptoms may stem from multiple etiologies. Clinical history and physical examination by a healthcare provider are recommended.")
+                        .font(.appBody)
+                        .foregroundColor(AppColors.textSecondary)
+                }
+            } else if let indications = report?.verifiedIndications, !indications.isEmpty {
                 VStack(alignment: .leading, spacing: AppSpacing.standard) {
                     ForEach(indications, id: \.indication) { item in
                         VStack(alignment: .leading, spacing: 4) {
@@ -596,34 +740,54 @@ public struct AnalysisResultView: View {
     }
 
     private var ocrDiagnosticsSection: some View {
+        if isSymptomOnly {
+            return AnyView(
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("OCR Inference Pipeline")
+                        .font(.appCaption1)
+                        .fontWeight(.semibold)
+                        .foregroundColor(AppColors.textSecondary)
+
+                    Text("Bypassed — Direct clinical symptom text input (No packaging OCR required).")
+                        .font(.appCaption2)
+                        .foregroundColor(AppColors.textTertiary)
+                }
+                .padding(AppSpacing.compact)
+                .background(AppColors.surfaceSecondary)
+                .clipShape(RoundedRectangle(cornerRadius: AppRadius.small))
+            )
+        }
+
         let diag = result.card.ocrDiagnostics ?? report?.ocrDiagnostics
         let engine = diag?.engine ?? "apple_vision"
         let location = diag?.location ?? "on_device"
         let duration = diag?.durationMs ?? result.timings?["ocr_total_ms"]?.intValue ?? 0
 
-        return VStack(alignment: .leading, spacing: 4) {
-            Text("OCR Inference Pipeline")
-                .font(.appCaption1)
-                .fontWeight(.semibold)
-                .foregroundColor(AppColors.textSecondary)
+        return AnyView(
+            VStack(alignment: .leading, spacing: 4) {
+                Text("OCR Inference Pipeline")
+                    .font(.appCaption1)
+                    .fontWeight(.semibold)
+                    .foregroundColor(AppColors.textSecondary)
 
-            HStack {
-                Text("Engine: \(engine == "apple_vision" ? "Apple Vision" : "PaddleOCR")")
-                    .font(.appCaption2)
-                    .foregroundColor(AppColors.textPrimary)
-                Spacer()
-                Text("Location: \(location == "on_device" ? "On-Device" : "Backend Server")")
-                    .font(.appCaption2)
-                    .foregroundColor(AppColors.textTertiary)
-                Spacer()
-                Text("\(duration) ms")
-                    .font(.system(.caption2, design: .monospaced))
-                    .foregroundColor(AppColors.textTertiary)
+                HStack {
+                    Text("Engine: \(engine == "apple_vision" ? "Apple Vision" : "PaddleOCR")")
+                        .font(.appCaption2)
+                        .foregroundColor(AppColors.textPrimary)
+                    Spacer()
+                    Text("Location: \(location == "on_device" ? "On-Device" : "Backend Server")")
+                        .font(.appCaption2)
+                        .foregroundColor(AppColors.textTertiary)
+                    Spacer()
+                    Text("\(duration) ms")
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundColor(AppColors.textTertiary)
+                }
             }
-        }
-        .padding(AppSpacing.compact)
-        .background(AppColors.surfaceSecondary)
-        .clipShape(RoundedRectangle(cornerRadius: AppRadius.small))
+            .padding(AppSpacing.compact)
+            .background(AppColors.surfaceSecondary)
+            .clipShape(RoundedRectangle(cornerRadius: AppRadius.small))
+        )
     }
 
     private func rawOCRTextSection(ocrText: String) -> some View {
@@ -777,14 +941,14 @@ public struct AnalysisResultView: View {
         let text = AnalysisReportExporter.generateTextReport(
             analysisId: result.analysisId,
             createdAt: nil,
-            modality: "IMAGE",
+            modality: isSymptomOnly ? "TEXT" : (result.modality ?? "IMAGE"),
             card: result.card,
             meta: result.meta,
             timings: result.timings
         )
         if let fileUrl = AnalysisReportExporter.exportReportToFile(reportText: text, analysisId: result.analysisId) {
             self.exportFileUrl = fileUrl
-            self.isExportSheetPresented = true
+            SharePresenter.present(items: [fileUrl])
         }
     }
 

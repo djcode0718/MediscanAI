@@ -19,104 +19,173 @@ public struct AnalysisReportExporter {
         let dateString = (createdAt ?? Date()).formatted(date: .abbreviated, time: .standard)
         let modalityString = modality?.uppercased() ?? "IMAGE"
 
-        // =========================================================================
-        // PART 1 — USER-FACING MEDICINE ANALYSIS
-        // =========================================================================
-        lines.append("================================================================================")
-        lines.append("             MEDISCANAI — CLINICAL MEDICINE PACKAGING REPORT                   ")
-        lines.append("                 PART 1 — USER-FACING MEDICINE ANALYSIS                         ")
-        lines.append("================================================================================")
-        lines.append("Analysis ID:       \(idString)")
-        lines.append("Date & Time:       \(dateString)")
-        lines.append("Modality:          \(modalityString)")
-        lines.append("Report Version:    Phase 7 Monochromatic Clinical Specification")
-        lines.append("")
-
         let structured = card.structuredReport
 
-        // 1. Medicine Identification
-        lines.append("--------------------------------------------------------------------------------")
-        lines.append("1. MEDICINE IDENTIFICATION")
-        lines.append("--------------------------------------------------------------------------------")
-        let medName = structured?.medicineName ?? "Unidentified Formulation"
-        lines.append("Primary Label:     \(medName)")
-        if let brand = structured?.brandName, !brand.isEmpty {
-            lines.append("Brand Name:        \(brand)")
-        }
-        if let active = structured?.activeIngredient, !active.isEmpty {
-            lines.append("Active Ingredient: \(active)")
-        }
-        if let strength = structured?.strength, !strength.isEmpty {
-            lines.append("Strength:          \(strength)")
-        }
-        if let form = structured?.dosageForm, !form.isEmpty {
-            lines.append("Dosage Form:       \(form)")
-        }
-        if let conf = structured?.identificationConfidence, !conf.isEmpty {
-            lines.append("Confidence:        \(conf)")
-        }
-        if let ev = structured?.identificationEvidence, !ev.isEmpty {
-            lines.append("Evidence:          \(ev)")
-        }
-        lines.append("")
+        if modalityString == "TEXT" {
+            // =========================================================================
+            // PART 1 — USER-FACING CLINICAL SYMPTOM SUMMARY
+            // =========================================================================
+            lines.append("================================================================================")
+            lines.append("             MEDISCANAI — CLINICAL SYMPTOM ANALYSIS REPORT                     ")
+            lines.append("                 PART 1 — USER-FACING CLINICAL SUMMARY                          ")
+            lines.append("================================================================================")
+            lines.append("Analysis ID:       \(idString)")
+            lines.append("Date & Time:       \(dateString)")
+            lines.append("Modality:          TEXT (Symptom-Only Clinical Analysis)")
+            lines.append("Report Version:    Phase 8.1 Native Symptom Specification")
+            lines.append("")
 
-        // 2. Personal Clinical Suitability
-        lines.append("--------------------------------------------------------------------------------")
-        lines.append("2. PERSONAL CLINICAL SUITABILITY")
-        lines.append("--------------------------------------------------------------------------------")
-        let suitState = structured?.suitabilityState ?? "NOT_ASSESSED"
-        lines.append("Suitability Status: [\(suitState)]")
-        let suitExplanation = structured?.suitabilityExplanation ??
-            "Personal clinical suitability cannot be assessed from packaging inspection alone. No patient symptoms or medical history were supplied."
-        lines.append("")
-        lines.append(suitExplanation)
-        lines.append("")
+            // 1. Reported Patient Symptoms
+            lines.append("--------------------------------------------------------------------------------")
+            lines.append("1. REPORTED PATIENT SYMPTOMS & CLINICAL INPUT")
+            lines.append("--------------------------------------------------------------------------------")
+            if let userText = card.userText, !userText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                lines.append(userText)
+            } else {
+                lines.append("No patient symptom text recorded.")
+            }
+            lines.append("")
+        } else {
+            // =========================================================================
+            // PART 1 — USER-FACING MEDICINE ANALYSIS
+            // =========================================================================
+            lines.append("================================================================================")
+            lines.append("             MEDISCANAI — CLINICAL MEDICINE PACKAGING REPORT                   ")
+            lines.append("                 PART 1 — USER-FACING MEDICINE ANALYSIS                         ")
+            lines.append("================================================================================")
+            lines.append("Analysis ID:       \(idString)")
+            lines.append("Date & Time:       \(dateString)")
+            lines.append("Modality:          \(modalityString)")
+            lines.append("Report Version:    Phase 7 Monochromatic Clinical Specification")
+            lines.append("")
 
-        // 3. Approved Uses & Indications
-        lines.append("--------------------------------------------------------------------------------")
-        lines.append("3. APPROVED CLINICAL INDICATIONS & GENERAL USES")
-        lines.append("--------------------------------------------------------------------------------")
-        if let indications = structured?.verifiedIndications, !indications.isEmpty {
-            for ind in indications {
-                lines.append("• Indication: \(ind.indication)")
-                lines.append("  Authority:  \(ind.sourceName) [\(ind.jurisdiction)]")
-                lines.append("  Grounding:  \"\(ind.supportingPassage)\"")
+            // 1. Medicine Identification
+            lines.append("--------------------------------------------------------------------------------")
+            lines.append("1. MEDICINE IDENTIFICATION")
+            lines.append("--------------------------------------------------------------------------------")
+            let medName = structured?.medicineName ?? "Unidentified Formulation"
+            lines.append("Primary Label:     \(medName)")
+            if let brand = structured?.brandName, !brand.isEmpty {
+                lines.append("Brand Name:        \(brand)")
+            }
+            if let active = structured?.activeIngredient, !active.isEmpty {
+                lines.append("Active Ingredient: \(active)")
+            }
+            if let strength = structured?.strength, !strength.isEmpty {
+                lines.append("Strength:          \(strength)")
+            }
+            if let form = structured?.dosageForm, !form.isEmpty {
+                lines.append("Dosage Form:       \(form)")
+            }
+            if let conf = structured?.identificationConfidence, !conf.isEmpty {
+                lines.append("Confidence:        \(conf)")
+            }
+            if let ev = structured?.identificationEvidence, !ev.isEmpty {
+                lines.append("Evidence:          \(ev)")
+            }
+            lines.append("")
+        }
+
+        if modalityString == "TEXT" {
+            // 2. Clinical Symptom Assessment
+            lines.append("--------------------------------------------------------------------------------")
+            lines.append("2. CLINICAL SYMPTOM ASSESSMENT")
+            lines.append("--------------------------------------------------------------------------------")
+            let suitState = structured?.suitabilityState ?? "SYMPTOM_ASSESSMENT"
+            lines.append("Assessment Status: [\(suitState)]")
+            let suitExplanation = structured?.suitabilityExplanation ??
+                "Reported symptoms evaluated against verified clinical reference data. No medication packaging was provided."
+            lines.append("")
+            lines.append(suitExplanation)
+            lines.append("")
+
+            // 3. Possible Clinical Considerations
+            lines.append("--------------------------------------------------------------------------------")
+            lines.append("3. POSSIBLE CLINICAL CONSIDERATIONS")
+            lines.append("--------------------------------------------------------------------------------")
+            let conditions = structured?.possibleConditions ?? structured?.generalUses ?? []
+            if !conditions.isEmpty {
+                for cond in conditions {
+                    lines.append("• \(cond)")
+                }
+                lines.append("")
+            } else {
+                lines.append("• Clinical symptoms stem from multiple potential etiologies requiring in-person medical evaluation.")
                 lines.append("")
             }
-        } else if let uses = structured?.generalUses, !uses.isEmpty {
-            for use in uses {
-                lines.append("• \(use)")
+
+            // 4. Important Safety Warnings & Red Flags
+            lines.append("--------------------------------------------------------------------------------")
+            lines.append("4. IMPORTANT SAFETY WARNINGS & RED FLAGS")
+            lines.append("--------------------------------------------------------------------------------")
+            if let warnings = structured?.safetyWarnings, !warnings.isEmpty {
+                for w in warnings {
+                    lines.append("⚠ \(w)")
+                }
+            } else {
+                lines.append("⚠ Seek immediate emergency medical care (dial 112 in India) if experiencing severe chest pain, acute shortness of breath, or loss of consciousness.")
+                lines.append("⚠ Do not self-medicate or start prescription therapies without physician consultation.")
             }
             lines.append("")
         } else {
-            lines.append("• Standard approved therapeutic indications under licensed medical supervision.")
+            // 2. Personal Clinical Suitability
+            lines.append("--------------------------------------------------------------------------------")
+            lines.append("2. PERSONAL CLINICAL SUITABILITY")
+            lines.append("--------------------------------------------------------------------------------")
+            let suitState = structured?.suitabilityState ?? "NOT_ASSESSED"
+            lines.append("Suitability Status: [\(suitState)]")
+            let suitExplanation = structured?.suitabilityExplanation ??
+                "Personal clinical suitability cannot be assessed from packaging inspection alone. No patient symptoms or medical history were supplied."
+            lines.append("")
+            lines.append(suitExplanation)
+            lines.append("")
+
+            // 3. Approved Uses & Indications
+            lines.append("--------------------------------------------------------------------------------")
+            lines.append("3. APPROVED CLINICAL INDICATIONS & GENERAL USES")
+            lines.append("--------------------------------------------------------------------------------")
+            if let indications = structured?.verifiedIndications, !indications.isEmpty {
+                for ind in indications {
+                    lines.append("• Indication: \(ind.indication)")
+                    lines.append("  Authority:  \(ind.sourceName) [\(ind.jurisdiction)]")
+                    lines.append("  Grounding:  \"\(ind.supportingPassage)\"")
+                    lines.append("")
+                }
+            } else if let uses = structured?.generalUses, !uses.isEmpty {
+                for use in uses {
+                    lines.append("• \(use)")
+                }
+                lines.append("")
+            } else {
+                lines.append("• Standard approved therapeutic indications under licensed medical supervision.")
+                lines.append("")
+            }
+
+            // 4. Mechanism of Action
+            lines.append("--------------------------------------------------------------------------------")
+            lines.append("4. MECHANISM OF ACTION")
+            lines.append("--------------------------------------------------------------------------------")
+            if let mechanism = structured?.mechanismOfAction, !mechanism.isEmpty {
+                lines.append(mechanism)
+            } else {
+                lines.append("Pharmacological action corresponds to the verified active generic ingredient.")
+            }
+            lines.append("")
+
+            // 5. Important Safety Warnings
+            lines.append("--------------------------------------------------------------------------------")
+            lines.append("5. IMPORTANT SAFETY WARNINGS & PRESCRIBING PRECAUTIONS")
+            lines.append("--------------------------------------------------------------------------------")
+            if let warnings = structured?.safetyWarnings, !warnings.isEmpty {
+                for w in warnings {
+                    lines.append("⚠ \(w)")
+                }
+            } else {
+                lines.append("⚠ Prescription medication: strictly requires physician oversight and valid prescription.")
+                lines.append("⚠ Do not self-medicate or alter dosage without professional consultation.")
+            }
             lines.append("")
         }
-
-        // 4. Mechanism of Action
-        lines.append("--------------------------------------------------------------------------------")
-        lines.append("4. MECHANISM OF ACTION")
-        lines.append("--------------------------------------------------------------------------------")
-        if let mechanism = structured?.mechanismOfAction, !mechanism.isEmpty {
-            lines.append(mechanism)
-        } else {
-            lines.append("Pharmacological action corresponds to the verified active generic ingredient.")
-        }
-        lines.append("")
-
-        // 5. Important Safety Warnings
-        lines.append("--------------------------------------------------------------------------------")
-        lines.append("5. IMPORTANT SAFETY WARNINGS & PRESCRIBING PRECAUTIONS")
-        lines.append("--------------------------------------------------------------------------------")
-        if let warnings = structured?.safetyWarnings, !warnings.isEmpty {
-            for w in warnings {
-                lines.append("⚠ \(w)")
-            }
-        } else {
-            lines.append("⚠ Prescription medication: strictly requires physician oversight and valid prescription.")
-            lines.append("⚠ Do not self-medicate or alter dosage without professional consultation.")
-        }
-        lines.append("")
 
         // 6. Source References
         lines.append("--------------------------------------------------------------------------------")
@@ -151,28 +220,36 @@ public struct AnalysisReportExporter {
 
         // A. Raw & Extracted Packaging Text
         lines.append("--------------------------------------------------------------------------------")
-        lines.append("A. PACKAGING OCR TEXT EXTRACTION & ENGINE TELEMETRY")
-        lines.append("--------------------------------------------------------------------------------")
-        let diag = card.ocrDiagnostics ?? structured?.ocrDiagnostics
-        let engineName = diag?.engine == "paddleocr" ? "PaddleOCR (Backend Server)" : "Apple Vision (On-device)"
-        let engineLoc = diag?.location == "backend_server" ? "Backend Server (CPU)" : "Client Device (Framework-managed on-device inference)"
-        lines.append("OCR Engine:        \(engineName)")
-        lines.append("Execution Realm:   \(engineLoc)")
-        if let duration = diag?.durationMs {
-            lines.append("OCR Duration:      \(duration) ms")
-        }
-        lines.append("")
-        if let ocr = card.ocrText, !ocr.isEmpty {
-            lines.append("Raw Extracted Label Text:")
-            lines.append(ocr)
-        } else {
-            lines.append("No OCR text was detected or retained.")
-        }
-        lines.append("")
-        if let normOcr = structured?.normalizedOcrText, !normOcr.isEmpty {
-            lines.append("Normalized Retrieval Query:")
-            lines.append(normOcr)
+        if modalityString == "TEXT" {
+            lines.append("A. INPUT MODALITY & INFERENCE ROUTING")
+            lines.append("--------------------------------------------------------------------------------")
+            lines.append("Modality:          Text-Only Symptom Input (No packaging OCR required)")
+            lines.append("OCR Engine:        Bypassed (Symptom Analysis Intent)")
             lines.append("")
+        } else {
+            lines.append("A. PACKAGING OCR TEXT EXTRACTION & ENGINE TELEMETRY")
+            lines.append("--------------------------------------------------------------------------------")
+            let diag = card.ocrDiagnostics ?? structured?.ocrDiagnostics
+            let engineName = diag?.engine == "paddleocr" ? "PaddleOCR (Backend Server)" : "Apple Vision (On-device)"
+            let engineLoc = diag?.location == "backend_server" ? "Backend Server (CPU)" : "Client Device (Framework-managed on-device inference)"
+            lines.append("OCR Engine:        \(engineName)")
+            lines.append("Execution Realm:   \(engineLoc)")
+            if let duration = diag?.durationMs {
+                lines.append("OCR Duration:      \(duration) ms")
+            }
+            lines.append("")
+            if let ocr = card.ocrText, !ocr.isEmpty {
+                lines.append("Raw Extracted Label Text:")
+                lines.append(ocr)
+            } else {
+                lines.append("No OCR text was detected or retained.")
+            }
+            lines.append("")
+            if let normOcr = structured?.normalizedOcrText, !normOcr.isEmpty {
+                lines.append("Normalized Retrieval Query:")
+                lines.append(normOcr)
+                lines.append("")
+            }
         }
 
         // B. Knowledge Base Retrieval Records
@@ -190,6 +267,8 @@ public struct AnalysisReportExporter {
                 lines.append("  • Key: \(item.key) | Match: \(name) | \(scoreLabel)")
             }
             lines.append("")
+        } else if modalityString == "TEXT" {
+            lines.append("[Channel: Drug Dictionary Index] -> SKIPPED (Symptom-only analysis intent)")
         }
 
         if let ocrDrugs = card.retrieved?.drugsFromOcr, !ocrDrugs.isEmpty {
@@ -201,6 +280,8 @@ public struct AnalysisReportExporter {
                 lines.append("  • Key: \(item.key) | Match: \(name) | \(scoreLabel)")
             }
             lines.append("")
+        } else if modalityString == "TEXT" {
+            lines.append("[Channel: Drug Formulary (OCR)] -> SKIPPED (Symptom-only analysis intent)")
         }
 
         if let diseaseItems = card.retrieved?.diseases, !diseaseItems.isEmpty {

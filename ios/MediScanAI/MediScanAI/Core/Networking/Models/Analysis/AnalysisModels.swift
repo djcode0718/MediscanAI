@@ -230,6 +230,7 @@ public struct StructuredAnalysisReport: Codable, Equatable {
     public let identificationEvidence: String?
     public let generalUses: [String]?
     public let verifiedIndications: [VerifiedIndication]?
+    public let possibleConditions: [String]?
     public let mechanismOfAction: String?
     public let safetyWarnings: [String]?
     public let suitabilityState: String?
@@ -251,6 +252,7 @@ public struct StructuredAnalysisReport: Codable, Equatable {
         identificationEvidence: String? = nil,
         generalUses: [String]? = nil,
         verifiedIndications: [VerifiedIndication]? = nil,
+        possibleConditions: [String]? = nil,
         mechanismOfAction: String? = nil,
         safetyWarnings: [String]? = nil,
         suitabilityState: String? = nil,
@@ -271,6 +273,7 @@ public struct StructuredAnalysisReport: Codable, Equatable {
         self.identificationEvidence = identificationEvidence
         self.generalUses = generalUses
         self.verifiedIndications = verifiedIndications
+        self.possibleConditions = possibleConditions
         self.mechanismOfAction = mechanismOfAction
         self.safetyWarnings = safetyWarnings
         self.suitabilityState = suitabilityState
@@ -293,6 +296,7 @@ public struct StructuredAnalysisReport: Codable, Equatable {
         case identificationEvidence = "identification_evidence"
         case generalUses = "general_uses"
         case verifiedIndications = "verified_indications"
+        case possibleConditions = "possible_conditions"
         case mechanismOfAction = "mechanism_of_action"
         case safetyWarnings = "safety_warnings"
         case suitabilityState = "suitability_state"
@@ -390,19 +394,25 @@ public struct AnalysisMetadata: Codable, Equatable {
     public let ocrStatus: String?
     public let fastPath: Bool?
     public let ocrErrorType: String?
+    public let modality: String?
+    public let analysisIntent: String?
 
     public init(
         mismatch: String? = nil,
         mismatchDetails: String? = nil,
         ocrStatus: String? = nil,
         fastPath: Bool? = nil,
-        ocrErrorType: String? = nil
+        ocrErrorType: String? = nil,
+        modality: String? = nil,
+        analysisIntent: String? = nil
     ) {
         self.mismatch = mismatch
         self.mismatchDetails = mismatchDetails
         self.ocrStatus = ocrStatus
         self.fastPath = fastPath
         self.ocrErrorType = ocrErrorType
+        self.modality = modality
+        self.analysisIntent = analysisIntent
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -411,6 +421,8 @@ public struct AnalysisMetadata: Codable, Equatable {
         case ocrStatus = "ocr_status"
         case fastPath = "fast_path"
         case ocrErrorType = "ocr_error_type"
+        case modality
+        case analysisIntent = "analysis_intent"
     }
 }
 
@@ -422,19 +434,25 @@ public struct AnalysisResultResponse: Codable, Equatable {
     public let analysisId: Int?
     public let timings: [String: TimingValue]?
     public let structuredReport: StructuredAnalysisReport?
+    public let modality: String?
+    public let analysisIntent: String?
 
     public init(
         card: AnalysisSummaryCard,
         meta: AnalysisMetadata? = nil,
         analysisId: Int? = nil,
         timings: [String: TimingValue]? = nil,
-        structuredReport: StructuredAnalysisReport? = nil
+        structuredReport: StructuredAnalysisReport? = nil,
+        modality: String? = nil,
+        analysisIntent: String? = nil
     ) {
         self.card = card
         self.meta = meta
         self.analysisId = analysisId
         self.timings = timings
         self.structuredReport = structuredReport ?? card.structuredReport
+        self.modality = modality
+        self.analysisIntent = analysisIntent
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -443,6 +461,8 @@ public struct AnalysisResultResponse: Codable, Equatable {
         case analysisId = "analysis_id"
         case timings
         case structuredReport = "structured_report"
+        case modality
+        case analysisIntent = "analysis_intent"
     }
 }
 
@@ -560,10 +580,11 @@ extension AnalysisResultResponse {
     public init(from detail: AnalysisDetailResponse) {
         self.init(
             card: detail.summaryCard,
-            meta: AnalysisMetadata(ocrStatus: "SUCCESS"),
+            meta: AnalysisMetadata(ocrStatus: "SUCCESS", modality: detail.modality),
             analysisId: detail.id,
             timings: detail.processingDurationMs != nil ? ["total_duration_ms": .integer(detail.processingDurationMs!)] : nil,
-            structuredReport: detail.summaryCard.structuredReport
+            structuredReport: detail.summaryCard.structuredReport,
+            modality: detail.modality
         )
     }
 }
