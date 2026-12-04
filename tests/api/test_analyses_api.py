@@ -137,3 +137,56 @@ class TestAnalysesAPI:
         # Verify deleted in DB
         check = db_session.query(Analysis).filter(Analysis.id == analysis_a.id).first()
         assert check is None
+
+    def test_create_analysis_with_apple_vision_ocr(self, client, auth_headers, mock_pipeline):
+        """When ocr_engine is apple_vision, client_ocr_text is passed to pipeline as override."""
+        res = client.post(
+            "/api/analyze",
+            data={
+                "ocr_engine": "apple_vision",
+                "client_ocr_text": "Tofacitinib Tablets IP 5 mg",
+                "ocr_duration_ms": 1120
+            },
+            headers=auth_headers
+        )
+        assert res.status_code == 200
+        data = res.json()
+        assert data["card"]["ocr_diagnostics"]["engine"] == "apple_vision"
+        assert data["card"]["ocr_diagnostics"]["location"] == "on_device"
+        assert data["card"]["ocr_diagnostics"]["duration_ms"] == 1120
+        mock_pipeline.run.assert_called_once()
+        _, kwargs = mock_pipeline.run.call_args
+        assert kwargs["ocr_text_override"] == "Tofacitinib Tablets IP 5 mg"
+        assert kwargs["analysis_intent"] == "IMAGE_ONLY"
+
+    def test_create_analysis_with_paddleocr(self, client, auth_headers, mock_pipeline):
+        """When ocr_engine is paddleocr, client_ocr_text is NOT used as override so backend OCR runs."""
+        fake_image = BytesIO(b"\xff\xd8\xff\xe0\x00\x10JFIF" + b"\x00" * 100)
+        res = client.post(
+            "/api/analyze",
+            data={
+                "ocr_engine": "paddleocr"
+            },
+            files={"image": ("medicine.jpg", fake_image, "image/jpeg")},
+            headers=auth_headers
+        )
+        assert res.status_code == 200
+        data = res.json()
+        assert data["card"]["ocr_diagnostics"]["engine"] == "paddleocr"
+        assert data["card"]["ocr_diagnostics"]["location"] == "backend_server"
+        mock_pipeline.run.assert_called_once()
+        _, kwargs = mock_pipeline.run.call_args
+        assert kwargs["ocr_text_override"] is None
+        assert kwargs["analysis_intent"] == "IMAGE_ONLY"
+
+    def test_create_analysis_invalid_ocr_engine_returns_400(self, client, auth_headers, mock_pipeline):
+        res = client.post(
+            "/api/analyze",
+            data={
+                "ocr_engine": "invalid_engine",
+                "text": "sample symptoms"
+            },
+            headers=auth_headers
+        )
+        assert res.status_code == 400
+        assert "Unsupported ocr_engine" in res.json()["detail"]

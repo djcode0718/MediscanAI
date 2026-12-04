@@ -1,0 +1,91 @@
+{
+  "controlled_image": {
+    "path": "tests/fixtures/IMG_4895_1024.jpg",
+    "dimensions": "576x1024",
+    "interpolation": "cv2.INTER_AREA",
+    "format": "JPEG Q=95"
+  },
+  "apple_vision": {
+    "engine": "Apple Vision (VNRecognizeTextRequest, framework-managed on-device inference)",
+    "inference_duration_ms": 426,
+    "total_latency_ms": 1480,
+    "cer": 1.0519,
+    "wer": 1.5455,
+    "fields": {
+      "brand_name": {
+        "expected": "Facitinib",
+        "extracted": "\u041a\u043b\u043e\u043b\u043e",
+        "found_in_raw": true
+      },
+      "active_ingredient": {
+        "expected": "Tofacitinib",
+        "extracted": "Tofacitinib",
+        "found_in_raw": true
+      },
+      "strength": {
+        "expected": "5mg",
+        "extracted": "5mg",
+        "found_in_raw": true
+      },
+      "dosage_form": {
+        "expected": "Tablets",
+        "extracted": "Tablets",
+        "found_in_raw": true
+      },
+      "composition": {
+        "expected": "Each film coated tablet contains...",
+        "detected": false
+      },
+      "manufacturer": {
+        "expected": "Precise Biopharma Pvt. Ltd.",
+        "detected": false
+      },
+      "expiry_date": {
+        "expected": "01/2028",
+        "detected": true
+      }
+    },
+    "extracted_length": 487
+  },
+  "paddle_ocr": {
+    "engine": "PaddleOCR 3.2.0 (PP-OCRv4 Server CPU)",
+    "duration_ms": 15567,
+    "cer": 2.1938,
+    "wer": 2.5,
+    "fields": {
+      "brand_name": {
+        "expected": "Facitinib",
+        "extracted": null,
+        "found_in_raw": false
+      },
+      "active_ingredient": {
+        "expected": "Tofacitinib",
+        "extracted": "Tofacitinib",
+        "found_in_raw": false
+      },
+      "strength": {
+        "expected": "5mg",
+        "extracted": "5mg",
+        "found_in_raw": true
+      },
+      "dosage_form": {
+        "expected": "Tablets",
+        "extracted": "Tablets",
+        "found_in_raw": true
+      },
+      "composition": {
+        "expected": "Each film coated tablet contains...",
+        "detected": false
+      },
+      "manufacturer": {
+        "expected": "Precise Biopharma Pvt. Ltd.",
+        "detected": false
+      },
+      "expiry_date": {
+        "expected": "01/2028",
+        "detected": true
+      }
+    },
+    "extracted_length": 806
+  }
+}
