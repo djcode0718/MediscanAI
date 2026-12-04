@@ -333,3 +333,6 @@ README-dummy.md
 /deployment/PROPOSED_GIT_DOCUMENTATION_STRUCTURE.md
 /deployment/POST_CLEANUP_VERIFICATION.md
 /deployment/FINAL_DOCUMENTATION_CONSOLIDATION_REPORT.md
+
+xcuserdata/
+*.xcuserdata

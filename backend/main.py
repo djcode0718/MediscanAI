@@ -25,7 +25,7 @@ from backend.core.upload_validator import (
     generate_safe_temp_path
 )
 from backend.core.rate_limiter import check_rate_limit
-from backend.core.concurrency import slot_manager
+from backend.core.concurrency import slot_manager, AnalysisSlotManager
 from backend.core.audit import record_audit_event
 from app.core import Pipeline
 from app.whisper import WhisperTranscriber
@@ -253,6 +253,9 @@ async def analyze(
     text: Optional[str] = Form(None),
     image: Optional[UploadFile] = File(None),
     audio: Optional[List[UploadFile]] = File(None),
+    ocr_engine: Optional[str] = Form("apple_vision"),
+    client_ocr_text: Optional[str] = Form(None),
+    ocr_duration_ms: Optional[int] = Form(None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
@@ -290,6 +293,12 @@ async def analyze(
 
     # 2. Input Bounds Validation
     validate_text_length(text)
+
+    if ocr_engine and ocr_engine not in ("apple_vision", "paddleocr"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported ocr_engine '{ocr_engine}'. Allowed values are 'apple_vision' or 'paddleocr'."
+        )
 
     if audio and len(audio) > settings.MAX_AUDIO_CLIPS_COUNT:
         raise HTTPException(
@@ -367,19 +376,46 @@ async def analyze(
                 shutil.copyfileobj(image.file, f_out)
             logger.info("Medicine image validated and prepared.")
 
-        # 6. Validation: Ensure we have some text or image context
-        if not combined_symptoms and not temp_image_path:
+        # 6. Validation: Ensure we have some text, image, or client OCR context
+        clean_text = (text or "").strip()
+        has_client_ocr = bool(client_ocr_text and client_ocr_text.strip())
+
+        if not clean_text and not temp_image_path and not has_client_ocr and not combined_symptoms:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="At least symptom text, recorded audio, or a medicine image must be provided."
             )
 
+        # Determine analysis intent and single-engine execution routing
+        if temp_image_path or has_client_ocr:
+            if not clean_text and not (audio and len(audio) > 0):
+                analysis_intent = "IMAGE_ONLY"
+                symptoms_input = ""
+            else:
+                analysis_intent = "COMBINED"
+                symptoms_input = combined_symptoms
+        else:
+            analysis_intent = "SYMPTOM_ONLY"
+            symptoms_input = combined_symptoms
+
+        if ocr_engine == "apple_vision":
+            ocr_text_override = client_ocr_text if has_client_ocr else None
+            ocr_diag_engine = "apple_vision"
+            ocr_diag_location = "on_device"
+            ocr_diag_duration = ocr_duration_ms or 0
+        else:
+            # paddleocr requested: ignore client OCR text to enforce single backend engine execution
+            ocr_text_override = None
+            ocr_diag_engine = "paddleocr"
+            ocr_diag_location = "backend_server"
+            ocr_diag_duration = None
+
         # Determine modality
-        has_text = bool(text and text.strip())
+        has_text = bool(clean_text)
         has_image = bool(temp_image_path)
         has_audio = bool(audio and len(audio) > 0)
         modality_count = sum([has_text, has_image, has_audio])
-        if modality_count > 1:
+        if modality_count > 1 or analysis_intent == "COMBINED":
             modality = "multimodal"
         elif has_image:
             modality = "image"
@@ -392,31 +428,84 @@ async def analyze(
         pipeline = get_pipeline()
         request_id = getattr(request.state, "request_id", "unknown")
         logger.info(
-            "Executing clinical pipeline for user ID %d [modality: %s] "
-            "[llm_mode: %s] [request_id: %s] in worker thread...",
-            current_user.id, modality, llm_mode, request_id
+            "Executing clinical pipeline for user ID %d [modality: %s] [intent: %s] "
+            "[ocr_engine: %s] [llm_mode: %s] [request_id: %s] in worker thread...",
+            current_user.id, modality, analysis_intent, ocr_diag_engine, llm_mode, request_id
         )
 
         t_rag_start = time.perf_counter()
         result = await asyncio.to_thread(
             pipeline.run,
-            user_text=combined_symptoms,
+            user_text=symptoms_input,
             image_path=temp_image_path,
-            llm_mode=llm_mode
+            llm_mode=llm_mode,
+            ocr_text_override=ocr_text_override,
+            analysis_intent=analysis_intent
         )
-        stage_timings["rag_pipeline_ms"] = int((time.perf_counter() - t_rag_start) * 1000)
+        total_pipeline_ms = int((time.perf_counter() - t_rag_start) * 1000)
 
         # Merge fine-grained pipeline timings from core.py
         pipeline_inner = result.pop("pipeline_timings", {})
         stage_timings.update(pipeline_inner)
 
+        if ocr_engine == "apple_vision":
+            stage_timings["client_ocr_ms"] = ocr_duration_ms or 0
+            stage_timings["ocr_total_ms"] = ocr_duration_ms or 0
+        else:
+            stage_timings["client_ocr_ms"] = 0
+            stage_timings["backend_ocr_ms"] = stage_timings.get("ocr_total_ms", 0)
+
+        # Non-confusing, non-overlapping telemetry breakdown
+        retrieval_ms = (
+            stage_timings.get("retrieval_diseases_ms", 0) +
+            stage_timings.get("retrieval_drugs_ms", 0) +
+            stage_timings.get("retrieval_drug_dict_ms", 0) +
+            stage_timings.get("retrieval_drugs_from_ocr_ms", 0) +
+            stage_timings.get("retrieval_graph_ms", 0)
+        )
+        stage_timings["retrieval_total_ms"] = retrieval_ms
+        stage_timings["rag_pipeline_ms"] = retrieval_ms  # Pure retrieval phase
+        stage_timings["llm_generation_ms"] = stage_timings.get("llm_total_ms", 0)
+        stage_timings["pipeline_total_ms"] = total_pipeline_ms
+
         # Extract structured verdict headline
-        llm_out = result.get("card", {}).get("llm_output", "")
+        structured_rep = result.get("structured_report") or result.get("card", {}).get("structured_report")
         verdict_headline = None
-        if llm_out:
-            lines = [line.strip() for line in llm_out.split("\n") if line.strip()]
-            if lines:
-                verdict_headline = lines[0].replace("#", "").replace("*", "").strip()[:500]
+        if structured_rep:
+            if analysis_intent == "SYMPTOM_ONLY":
+                expl = structured_rep.get("suitability_explanation")
+                if expl and len(expl) < 120:
+                    verdict_headline = f"Symptom Assessment — {expl}"
+                else:
+                    verdict_headline = "Symptom Assessment — Clinical Evaluation"
+            else:
+                med_name = structured_rep.get("medicine_name") or "Medicine"
+                s_state = structured_rep.get("suitability_state", "NOT_ASSESSED")
+                if s_state == "NOT_ASSESSED":
+                    verdict_headline = f"{med_name} — Personal suitability not assessed"
+                else:
+                    verdict_headline = f"{med_name} — {s_state}"
+
+        if not verdict_headline:
+            llm_out = result.get("card", {}).get("llm_output", "")
+            if llm_out:
+                lines = [line.strip() for line in llm_out.split("\n") if line.strip()]
+                if lines:
+                    verdict_headline = lines[0].replace("#", "").replace("*", "").strip()[:500]
+
+        # Attach OCR diagnostics to summary card
+        ocr_diagnostics = {
+            "engine": ocr_diag_engine,
+            "location": ocr_diag_location,
+            "duration_ms": stage_timings.get("ocr_total_ms", ocr_diag_duration or 0),
+            "status": result.get("meta", {}).get("ocr_status", "SUCCESS"),
+            "fallback_occurred": result.get("meta", {}).get("ocr_status") == "FAILED"
+        }
+        if "card" in result:
+            result["card"]["ocr_diagnostics"] = ocr_diagnostics
+            result["card"]["timings"] = stage_timings
+            if "structured_report" in result["card"] and result["card"]["structured_report"]:
+                result["card"]["structured_report"]["ocr_diagnostics"] = ocr_diagnostics
 
         # 8. Persist Analysis Record (Data-Minimized)
         t_persist_start = time.perf_counter()
@@ -436,9 +525,15 @@ async def analyze(
         db.refresh(analysis)
         stage_timings["db_persistence_ms"] = int((time.perf_counter() - t_persist_start) * 1000)
 
-        # Attach persisted analysis_id and stage timings to API response
+        # Attach persisted analysis_id, verdict and stage timings to API response
         result["analysis_id"] = analysis.id
+        result["verdict"] = verdict_headline
         result["timings"] = stage_timings
+        result["modality"] = modality
+        result["analysis_intent"] = analysis_intent
+        if "card" in result and isinstance(result["card"], dict):
+            result["card"]["modality"] = modality
+            result["card"]["analysis_intent"] = analysis_intent
 
         # 9. Record Operational Audit Event
         record_audit_event(
@@ -551,6 +646,145 @@ async def analyze(
                     os.remove(path)
                 except Exception as ex:
                     logger.warning(f"Failed to remove temp file {path}: {ex}")
+
+
+# Dedicated concurrency limiter for audio transcription workloads
+transcribe_slot_manager = AnalysisSlotManager(max_concurrent=settings.MAX_CONCURRENT_TRANSCRIBES)
+
+
+@app.post("/api/transcribe")
+async def transcribe_audio(
+    request: Request,
+    file: Optional[UploadFile] = File(None),
+    audio: Optional[UploadFile] = File(None),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db)
+):
+    """
+    Dedicated endpoint for audio transcription using process-wide Faster-Whisper singleton.
+    Accepts an audio file (e.g. m4a, wav, mp3, ogg, webm), runs non-blocking STT inference,
+    and returns transcript text with duration, language, and inference latency metadata.
+
+    Strict boundary: Performs transcription ONLY. No RAG retrieval, no LLM inference,
+    and no database analysis record creation.
+    """
+    upload_file = file or audio
+    if not upload_file or not upload_file.filename:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Audio file is required for transcription."
+        )
+
+    # 1. Rate Limiting Check
+    rate_key = f"transcribe:{current_user.id}"
+    is_allowed, retry_after = check_rate_limit(
+        rate_key,
+        settings.RATE_LIMIT_TRANSCRIBE_PER_MINUTE,
+        window_seconds=60
+    )
+    if not is_allowed:
+        record_audit_event(
+            event_type="RATE_LIMIT_EXCEEDED",
+            user_id=current_user.id,
+            ip_address=request.client.host if request.client else None,
+            user_agent=request.headers.get("user-agent"),
+            metadata={"endpoint": "/api/transcribe", "limit_per_min": settings.RATE_LIMIT_TRANSCRIBE_PER_MINUTE},
+            db=db
+        )
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Rate limit exceeded. Please wait {retry_after} seconds before submitting another transcription.",
+            headers={"Retry-After": str(retry_after)}
+        )
+
+    # 2. File Signature & Size Validation
+    validate_audio_file(upload_file)
+
+    # 3. Concurrency Protection
+    if not transcribe_slot_manager.try_acquire():
+        record_audit_event(
+            event_type="CONCURRENCY_LIMIT_EXCEEDED",
+            user_id=current_user.id,
+            ip_address=request.client.host if request.client else None,
+            user_agent=request.headers.get("user-agent"),
+            metadata={"endpoint": "/api/transcribe", "max_concurrent": settings.MAX_CONCURRENT_TRANSCRIBES},
+            db=db
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="MediScanAI is currently processing maximum concurrent audio transcriptions. Please try again shortly.",
+            headers={"Retry-After": "5"}
+        )
+
+    temp_audio_path = None
+    slot_acquired = True
+    thread_dispatched = False
+
+    try:
+        suffix = os.path.splitext(upload_file.filename)[1].lower() or ".m4a"
+        temp_audio_path = generate_safe_temp_path(suffix)
+
+        # Bounded streaming write in 1MB chunks to avoid memory spikes
+        chunk_size = 1024 * 1024
+        with open(temp_audio_path, "wb") as f_out:
+            while True:
+                chunk = await upload_file.read(chunk_size)
+                if not chunk:
+                    break
+                f_out.write(chunk)
+
+        transcriber = get_transcriber()
+
+        def _worker_transcribe_and_cleanup(audio_path: str):
+            """
+            Worker-thread execution wrapper that guarantees the concurrency slot
+            and temporary file are retained until inference actually finishes,
+            preventing premature slot release or file deletion upon asyncio task cancellation.
+            """
+            try:
+                return transcriber.transcribe_with_meta(audio_path)
+            finally:
+                transcribe_slot_manager.release()
+                if audio_path and os.path.exists(audio_path):
+                    try:
+                        os.remove(audio_path)
+                    except Exception as ex:
+                        logger.warning(f"Failed to remove temp audio file {audio_path}: {ex}")
+
+        thread_dispatched = True
+        result = await asyncio.to_thread(_worker_transcribe_and_cleanup, temp_audio_path)
+
+        return {
+            "text": result.get("text", ""),
+            "language": result.get("language", "en"),
+            "duration_ms": result.get("duration_ms", 0),
+            "inference_ms": result.get("inference_ms", 0)
+        }
+
+    except HTTPException:
+        raise
+    except asyncio.CancelledError:
+        logger.warning(
+            "Transcription request task was cancelled (e.g. client disconnect/timeout). "
+            "Worker thread will safely complete inference, release slot, and cleanup audio file."
+        )
+        raise
+    except Exception as e:
+        logger.error(f"Error in audio transcription execution: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to transcribe audio. Please try again later."
+        )
+
+    finally:
+        # If worker thread was NOT dispatched, outer coroutine handles slot and file cleanup
+        if slot_acquired and not thread_dispatched:
+            transcribe_slot_manager.release()
+        if not thread_dispatched and temp_audio_path and os.path.exists(temp_audio_path):
+            try:
+                os.remove(temp_audio_path)
+            except Exception as ex:
+                logger.warning(f"Failed to remove temp audio file {temp_audio_path}: {ex}")
 
 
 if __name__ == "__main__":
