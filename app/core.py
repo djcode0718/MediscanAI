@@ -180,10 +180,8 @@ from app.ocr import extract_text_from_image, ocr_text_join
 from app.retriever import MultiRetriever
 from app.llm import generate_with_mode, generate_with_mode_meta, GenerationParams
 from app.utils import normalize_text, normalize_disease_chunk_id
-from app.prompt import ANALYSIS_PROMPT_TEMPLATE, IMAGE_ONLY_PROMPT_TEMPLATE, SYMPTOM_ONLY_PROMPT_TEMPLATE
+from app.prompt import ANALYSIS_PROMPT_TEMPLATE
 from app.formatter import build_summary_card
-from app.medicine_extractor import extract_medicine_candidates
-from app.structured_report import build_structured_report
 from backend.core.config import get_settings, Settings
 from app.graph import GraphRetriever
 
@@ -233,30 +231,6 @@ DEFAULT_INDEXES = {
         "jsonl_path": "data/drug_dict_faiss_data.jsonl",
         "id_key": "id"
     }
-}
-
-# Scenario-specific RAG Context Budget Allocations (Approved Production Defaults)
-RETRIEVAL_BUDGET_IMAGE_ONLY: Dict[str, int] = {
-    "drug_dict": 2,
-    "drugs_from_ocr": 2,
-}
-
-RETRIEVAL_BUDGET_SYMPTOM_ONLY: Dict[str, int] = {
-    "diseases": 5,
-    "drugs": 5,
-}
-
-RETRIEVAL_BUDGET_COMBINED: Dict[str, int] = {
-    "diseases": 2,
-    "drugs": 1,
-    "drug_dict": 1,
-    "drugs_from_ocr": 2,
-}
-
-SCENARIO_RETRIEVAL_BUDGETS: Dict[str, Dict[str, int]] = {
-    "IMAGE_ONLY": RETRIEVAL_BUDGET_IMAGE_ONLY,
-    "SYMPTOM_ONLY": RETRIEVAL_BUDGET_SYMPTOM_ONLY,
-    "COMBINED": RETRIEVAL_BUDGET_COMBINED,
 }
 
 class Pipeline:
@@ -314,8 +288,6 @@ class Pipeline:
         return_trace: bool = False,
         ocr_text_override: Optional[str] = None,
         gen_params: Optional[GenerationParams] = None,
-        analysis_intent: Optional[str] = None,
-        channel_budgets: Optional[Dict[str, int]] = None,
     ) -> Dict[str, Any]:
         _t_pipeline_start = time.perf_counter()
         pipeline_timings: Dict[str, int] = {}
@@ -336,7 +308,6 @@ class Pipeline:
 
         print("\n🔍 [RAG CORE] Running MediScanAI Core Pipeline...")
         user_norm = normalize_text(user_text or "")
-        is_image_only = (analysis_intent == "IMAGE_ONLY") or (bool(image_path or ocr_text_override) and not user_norm)
         ocr_text = ""
         ocr_failed = False
         ocr_error_type = None
@@ -363,11 +334,6 @@ class Pipeline:
                 print(f"   ⚠️ OCR extraction failed ({ocr_error_type}). Proceeding with safe fallback handling.")
         else:
             print("📷 [Vision] No image provided. Skipping OCR.")
-
-        # 1a. Medicine packaging entity extraction & query normalization
-        extracted_med = extract_medicine_candidates(ocr_text)
-        if extracted_med.get("active_ingredient") or extracted_med.get("brand_name"):
-            print(f"💊 [Medicine Extraction] Identified active candidate: {extracted_med.get('active_ingredient')} | Brand: {extracted_med.get('brand_name')} | Strength: {extracted_med.get('strength')} | Form: {extracted_med.get('dosage_form')} (Confidence: {extracted_med.get('confidence')})")
 
         # 1b. Multimodal Emergency Query Assembly
         clean_user = (user_text or "").strip()
@@ -510,34 +476,20 @@ class Pipeline:
                     "pipeline_timings": pipeline_timings,
                 }
 
-        # Determine scenario and channel-specific retrieval allocations
-        if analysis_intent in SCENARIO_RETRIEVAL_BUDGETS:
-            active_scenario = analysis_intent
-        elif is_image_only or (bool(ocr_text) and not user_norm):
-            active_scenario = "IMAGE_ONLY"
-        elif bool(user_norm) and bool(ocr_text):
-            active_scenario = "COMBINED"
-        else:
-            active_scenario = "SYMPTOM_ONLY"
-
-        is_image_only = (active_scenario == "IMAGE_ONLY")
-        active_budget = channel_budgets if channel_budgets is not None else SCENARIO_RETRIEVAL_BUDGETS[active_scenario]
-        print(f"📊 [Retrieval Budget] Active Scenario: {active_scenario} | Budget Allocations: {active_budget} (Total Chunks: {sum(active_budget.values())})")
-
         # 2. Retrievals for Symptom Text
+        print(f"🔎 [Retrieval] Running Hybrid Search (FAISS + BM25 + RRF + Cross-Encoder) for symptom query ({len(user_norm)} chars)...")
         _t_ret_symptoms = time.perf_counter()
         _dev_trace_on = bool(getattr(self.settings, "DEV_TRACE_ENABLED", False))
         routing_version = getattr(self.settings, "ROUTING_VERSION", "legacy")
         retrieval_debug: Dict[str, Dict[str, Any]] = {}
 
-        def _search(label: str, index_name: str, text: str, limit: int):
+        def _search(label: str, index_name: str, text: str):
             if not _dev_trace_on:
-                res = self.retriever.search_specific(index_name, text, top_k=limit)
-                return res if res is not None else []
+                return self.retriever.search_specific(index_name, text, top_k=top_k)
             dbg: Dict[str, Any] = {}
-            res = self.retriever.search_specific(index_name, text, top_k=limit, debug=dbg)
+            res = self.retriever.search_specific(index_name, text, top_k=top_k, debug=dbg)
             retrieval_debug[label] = dbg
-            return res if res is not None else []
+            return res
 
         # Under ROUTING_VERSION=v2, if the query is an unanswerable probe or a medicine-label query
         # with no symptoms presented, skip disease retrieval on the generic question text
@@ -549,39 +501,25 @@ class Pipeline:
                 skip_disease_search = True
                 print(f"   ℹ️ [Routing v2] Intent detected as '{detected_intent}'. Skipping disease index search for medicine/probe query.")
 
-        # SEMANTIC SAFEGUARD: If image-only scan or no symptoms, do NOT query disease or symptom drug indexes
-        if active_scenario == "IMAGE_ONLY" or not user_norm:
-            diseases_retrieved = []
-            drugs_retrieved = []
-            pipeline_timings["retrieval_diseases_ms"] = 0
-            pipeline_timings["retrieval_drugs_ms"] = 0
-            print("   ℹ️ [Retrieval] Image-only analysis intent. Skipping disease & symptom-drug index search to prevent unrelated matches.")
+        if not skip_disease_search:
+            diseases_retrieved = _search('diseases', 'diseases', user_norm)
         else:
-            print(f"🔎 [Retrieval] Running Hybrid Search (FAISS + BM25 + RRF + Cross-Encoder) for symptom query ({len(user_norm)} chars)...")
-            k_diseases = active_budget.get("diseases", 5)
-            if not skip_disease_search and k_diseases > 0:
-                diseases_retrieved = _search('diseases', 'diseases', user_norm, limit=k_diseases)
-            else:
-                diseases_retrieved = []
-            pipeline_timings["retrieval_diseases_ms"] = int((time.perf_counter() - _t_ret_symptoms) * 1000)
+            diseases_retrieved = []
+        pipeline_timings["retrieval_diseases_ms"] = int((time.perf_counter() - _t_ret_symptoms) * 1000)
 
-            _t_ret_drugs = time.perf_counter()
-            k_drugs = active_budget.get("drugs", 5)
-            if k_drugs > 0:
-                drugs_retrieved = _search('drugs', 'drugs', user_norm, limit=k_drugs)
-            else:
-                drugs_retrieved = []
-            pipeline_timings["retrieval_drugs_ms"] = int((time.perf_counter() - _t_ret_drugs) * 1000)
+        _t_ret_drugs = time.perf_counter()
+        drugs_retrieved = _search('drugs', 'drugs', user_norm)
+        pipeline_timings["retrieval_drugs_ms"] = int((time.perf_counter() - _t_ret_drugs) * 1000)
 
-            print(f"   ↳ Diseases index matches (fused & reranked, limit={k_diseases if not skip_disease_search else 0}):")
-            for idx, (key, score, obj) in enumerate(diseases_retrieved, 1):
-                disease_name = obj.get('chunk', {}).get('disease', key) if isinstance(obj, dict) else key
-                print(f"     - Rank #{idx}: {disease_name} (Cross-Encoder score: {score:.4f})")
+        print(f"   ↳ Diseases index matches (fused & reranked):")
+        for idx, (key, score, obj) in enumerate(diseases_retrieved, 1):
+            disease_name = obj.get('chunk', {}).get('disease', key) if isinstance(obj, dict) else key
+            print(f"     - Rank #{idx}: {disease_name} (Cross-Encoder score: {score:.4f})")
 
-            print(f"   ↳ Drugs index matches (Symptom query - fused & reranked, limit={k_drugs}):")
-            for idx, (key, score, obj) in enumerate(drugs_retrieved, 1):
-                brand_name = obj.get('brand_name', key) if isinstance(obj, dict) else key
-                print(f"     - Rank #{idx}: {brand_name} (Cross-Encoder score: {score:.4f})")
+        print(f"   ↳ Drugs index matches (Symptom query - fused & reranked):")
+        for idx, (key, score, obj) in enumerate(drugs_retrieved, 1):
+            brand_name = obj.get('brand_name', key) if isinstance(obj, dict) else key
+            print(f"     - Rank #{idx}: {brand_name} (Cross-Encoder score: {score:.4f})")
 
         retrievals_for_user_text = {
             "diseases": diseases_retrieved,
@@ -590,32 +528,22 @@ class Pipeline:
 
         # 3. Retrievals for OCR Text
         retrievals_for_ocr_text = {}
-        if ocr_text and active_scenario != "SYMPTOM_ONLY":
-            # Targeted OCR retrieval: prefer extracted clean medicine candidate
-            ocr_query = extracted_med.get("clean_query") or ocr_text[:200]
-            print(f"🔎 [Retrieval] Running Hybrid Search for OCR candidate '{ocr_query}' (raw OCR {len(ocr_text)} chars)...")
+        if ocr_text:
+            print(f"🔎 [Retrieval] Running Hybrid Search (FAISS + BM25 + RRF + Cross-Encoder) for OCR label ({len(ocr_text)} chars)...")
             _t_ret_drug_dict = time.perf_counter()
-            k_drug_dict = active_budget.get("drug_dict", 2)
-            if k_drug_dict > 0:
-                drug_dict_retrieved = _search('drug_dict', 'drug_dict', ocr_query, limit=k_drug_dict)
-            else:
-                drug_dict_retrieved = []
+            drug_dict_retrieved = _search('drug_dict', 'drug_dict', ocr_text)
             pipeline_timings["retrieval_drug_dict_ms"] = int((time.perf_counter() - _t_ret_drug_dict) * 1000)
 
             _t_ret_drugs_ocr = time.perf_counter()
-            k_drugs_from_ocr = active_budget.get("drugs_from_ocr", 2)
-            if k_drugs_from_ocr > 0:
-                drugs_from_ocr_retrieved = _search('drugs_from_ocr', 'drugs', ocr_query, limit=k_drugs_from_ocr)
-            else:
-                drugs_from_ocr_retrieved = []
+            drugs_from_ocr_retrieved = _search('drugs_from_ocr', 'drugs', ocr_text)
             pipeline_timings["retrieval_drugs_from_ocr_ms"] = int((time.perf_counter() - _t_ret_drugs_ocr) * 1000)
 
-            print(f"   ↳ Drug Dictionary index matches (fused & reranked, limit={k_drug_dict}):")
+            print(f"   ↳ Drug Dictionary index matches (fused & reranked):")
             for idx, (key, score, obj) in enumerate(drug_dict_retrieved, 1):
                 drug_name = obj.get('drug_name', key) if isinstance(obj, dict) else key
                 print(f"     - Rank #{idx}: {drug_name} (Cross-Encoder score: {score:.4f})")
 
-            print(f"   ↳ Drugs index matches (OCR query - fused & reranked, limit={k_drugs_from_ocr}):")
+            print(f"   ↳ Drugs index matches (OCR query - fused & reranked):")
             for idx, (key, score, obj) in enumerate(drugs_from_ocr_retrieved, 1):
                 brand_name = obj.get('brand_name', key) if isinstance(obj, dict) else key
                 print(f"     - Rank #{idx}: {brand_name} (Cross-Encoder score: {score:.4f})")
@@ -675,7 +603,7 @@ class Pipeline:
                     ]
                     if overlapping_symptoms:
                         resp_syms = self.graph_retriever.find_diseases_by_symptoms(
-                            overlapping_symptoms, limit=k_diseases, max_chunks_per_disease=3
+                            overlapping_symptoms, limit=top_k, max_chunks_per_disease=3
                         )
                         if resp_syms.status == "success":
                             for d in resp_syms.diseases:
@@ -723,7 +651,7 @@ class Pipeline:
                             candidate_drug_names.append(str(val).strip())
 
             for candidate_name in candidate_drug_names[:2]:
-                resp_drug = self.graph_retriever.find_drugs_by_name(candidate_name, limit=k_drugs_from_ocr)
+                resp_drug = self.graph_retriever.find_drugs_by_name(candidate_name, limit=top_k)
                 if resp_drug.status == "success":
                     for drug in resp_drug.drugs:
                         if drug.source_id not in seen_drug_source_ids:
@@ -866,26 +794,13 @@ class Pipeline:
                 settings=self.settings,
             )
         else:
-            if is_image_only and ocr_text:
-                print("📝 [Prompt] Assembling Image-Only Medicine Inspection prompt template...")
-                full_prompt = IMAGE_ONLY_PROMPT_TEMPLATE.format(
-                    ocr_text=ocr_text,
-                    retrievals_for_ocr_text=formatted_ocr_retrievals
-                )
-            elif active_scenario == "SYMPTOM_ONLY":
-                print("📝 [Prompt] Assembling Symptom-Only Clinical Assessment prompt template...")
-                full_prompt = SYMPTOM_ONLY_PROMPT_TEMPLATE.format(
-                    user_text=user_text,
-                    retrievals_for_user_text=formatted_user_retrievals
-                )
-            else:
-                print("📝 [Prompt] Assembling context-grounded prompt template...")
-                full_prompt = ANALYSIS_PROMPT_TEMPLATE.format(
-                    user_text=user_text,
-                    ocr_text=ocr_text if ocr_text else "No image provided.",
-                    retrievals_for_user_text=formatted_user_retrievals,
-                    retrievals_for_ocr_text=formatted_ocr_retrievals
-                )
+            print("📝 [Prompt] Assembling context-grounded prompt template...")
+            full_prompt = ANALYSIS_PROMPT_TEMPLATE.format(
+                user_text=user_text,
+                ocr_text=ocr_text if ocr_text else "No image provided.",
+                retrievals_for_user_text=formatted_user_retrievals,
+                retrievals_for_ocr_text=formatted_ocr_retrievals
+            )
         pipeline_timings["prompt_assembly_ms"] = int((time.perf_counter() - _t_prompt) * 1000)
 
         provider_model_tag = getattr(self.settings, "OLLAMA_MODEL", "llama3.1:8b")
@@ -947,6 +862,13 @@ class Pipeline:
             elif MANDATORY_HEADER not in llm_response_str:
                 llm_response_str = f"{llm_response_str.strip()}\n\n{MANDATORY_HEADER}\n{MANDATORY_TEXT}"
 
+        card = build_summary_card(
+            user_text=user_text,
+            ocr_text=ocr_text,
+            retrievals=all_retrievals,
+            llm_output=llm_response_str.strip()
+        )
+
         card_meta = {
             "mismatch": None,
             "mismatch_details": "Mismatch check not performed in this pipeline version."
@@ -964,27 +886,6 @@ class Pipeline:
         if guardrail_meta_dict is not None:
             card_meta["guardrail"] = guardrail_meta_dict
             card_meta["fast_path"] = False
-
-        # Build structured analysis report
-        structured_report = build_structured_report(
-            extracted_medicine=extracted_med,
-            user_text=user_text,
-            ocr_text=ocr_text,
-            llm_output=llm_response_str.strip(),
-            retrievals=all_retrievals,
-            meta=card_meta,
-            llm_provider=provider_label,
-            is_image_only=is_image_only,
-            analysis_intent=active_scenario,
-        )
-
-        card = build_summary_card(
-            user_text=user_text,
-            ocr_text=ocr_text,
-            retrievals=all_retrievals,
-            llm_output=llm_response_str.strip(),
-            structured_report=structured_report
-        )
 
         pipeline_timings["pipeline_total_ms"] = int((time.perf_counter() - _t_pipeline_start) * 1000)
 
@@ -1015,7 +916,6 @@ class Pipeline:
         final_result = {
             "card": card,
             "meta": card_meta,
-            "structured_report": structured_report,
             "pipeline_timings": pipeline_timings,
         }
         if return_trace:
@@ -1066,9 +966,7 @@ class Pipeline:
                     "PROMPT_VERSION": getattr(self.settings, "PROMPT_VERSION", "legacy"),
                     "ROUTING_VERSION": getattr(self.settings, "ROUTING_VERSION", "legacy"),
                     "params": asdict(gen_params) if gen_params else None,
-                    "top_k": sum(active_budget.values()) if active_budget else top_k,
-                    "scenario": active_scenario,
-                    "retrieval_budget": dict(active_budget) if active_budget else {},
+                    "top_k": top_k,
                     "llm_mode": llm_mode,
                     "ollama_model": provider_model_tag,
                     "neo4j_enabled": self.settings.NEO4J_ENABLED,
@@ -1085,9 +983,7 @@ class Pipeline:
                 "seed": (gen_params.seed if gen_params else None),
                 "model": provider_model_tag,
                 "llm_mode": llm_mode,
-                "top_k": sum(active_budget.values()) if active_budget else top_k,
-                "scenario": active_scenario,
-                "retrieval_budget": dict(active_budget) if active_budget else {},
+                "top_k": top_k,
                 "EVIDENCE_FORMAT": evidence_format,
                 "PROMPT_VERSION": prompt_version,
                 "evidence_max_items_per_channel": getattr(self.settings, "EVIDENCE_MAX_ITEMS_PER_CHANNEL", 3),

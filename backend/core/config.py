@@ -50,11 +50,9 @@ class Settings(BaseSettings):
     # Rate Limiting Configuration
     RATE_LIMIT_ANALYZE_PER_MINUTE: int = 10
     RATE_LIMIT_AUTH_PER_MINUTE: int = 20
-    RATE_LIMIT_TRANSCRIBE_PER_MINUTE: int = 20
 
     # Concurrency & Resource Protection
     MAX_CONCURRENT_ANALYSES: int = 2
-    MAX_CONCURRENT_TRANSCRIBES: int = 2
 
     # Ollama & Model Service Configuration
     OLLAMA_BASE_URL: str = "http://localhost:11434"
