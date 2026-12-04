@@ -69,7 +69,10 @@ CACHE_DIR = REPO_ROOT / "evaluation/e2e/cache"
 # Only enabled if EVAL_LLM_CACHE=1 is explicitly set in the environment.
 # ---------------------------------------------------------------------------
 
-import langchain
+try:
+    import langchain
+except ImportError:
+    langchain = None
 try:
     from langchain_core.globals import set_llm_cache
 except ImportError:
@@ -79,11 +82,13 @@ if os.getenv("EVAL_LLM_CACHE") == "1":
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     from langchain_community.cache import SQLiteCache
     _sqlite_cache = SQLiteCache(database_path=str(CACHE_DIR / "judge_cache.sqlite"))
-    langchain.llm_cache = _sqlite_cache
+    if langchain is not None:
+        langchain.llm_cache = _sqlite_cache
     if set_llm_cache:
         set_llm_cache(_sqlite_cache)
 else:
-    langchain.llm_cache = None
+    if langchain is not None:
+        langchain.llm_cache = None
     if set_llm_cache:
         set_llm_cache(None)
 

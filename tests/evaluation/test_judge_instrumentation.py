@@ -40,10 +40,13 @@ def e2e080_statements() -> List[str]:
 
 @pytest.fixture(autouse=True)
 def _no_global_llm_cache(monkeypatch):
-    import langchain
+    try:
+        import langchain
+        monkeypatch.setattr(langchain, "llm_cache", None, raising=False)
+    except ImportError:
+        pass
     from langchain_core.globals import set_llm_cache
 
-    monkeypatch.setattr(langchain, "llm_cache", None, raising=False)
     set_llm_cache(None)
     yield
     set_llm_cache(None)
