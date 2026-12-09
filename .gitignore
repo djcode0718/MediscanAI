@@ -336,3 +336,7 @@ README-dummy.md
 
 xcuserdata/
 *.xcuserdata
+
+# Local physical-device test record and generated RAG evaluation outputs
+/mediscanai-app-spec/PHASE_8_PHYSICAL_DEVICE_ACCEPTANCE_TEST_RECORD.md
+/tests/rag_evaluation/results/
